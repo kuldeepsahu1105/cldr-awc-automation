@@ -1,0 +1,75 @@
+---
+- name: Read environment file without executing it
+  ansible.builtin.command:
+    argv: [python3, "{{ playbook_dir }}/../scripts/read-env.py", "{{ lookup('env', 'CCF_AUTOMATION_ENV_FILE') }}"]
+  register: file_result
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require a valid environment file
+  ansible.builtin.assert:
+    that:
+      - file_result.rc | int == 0
+    fail_msg: Environment file is unreadable or has invalid or duplicate settings.
+
+- name: Resolve CCF settings with environment overrides
+  ansible.builtin.set_fact:
+    ccf_settings: "{{ resolved }}"
+  vars:
+    source: "{{ file_result.stdout | from_json }}"
+    resolved:
+      api_url: "{{ lookup('env', 'CCF_API_URL', default=source.CCF_API_URL | default('')) }}"
+      domain: "{{ lookup('env', 'CCF_DOMAIN', default=source.CCF_DOMAIN | default('')) }}"
+      organization: "{{ lookup('env', 'CCF_ORGANIZATION', default=source.CCF_ORGANIZATION | default('')) }}"
+      email: "{{ lookup('env', 'CCF_EMAIL', default=source.CCF_EMAIL | default('')) }}"
+      password: "{{ lookup('env', 'CCF_PASSWORD', default=source.CCF_PASSWORD | default('')) }}"
+      access_key: "{{ lookup('env', 'CCF_ACCESS_KEY', default=source.CCF_ACCESS_KEY | default('')) }}"
+      secret_key: "{{ lookup('env', 'CCF_SECRET_KEY', default=source.CCF_SECRET_KEY | default('')) }}"
+      ca_file: "{{ lookup('env', 'CCF_CA_FILE', default=source.CCF_CA_FILE | default('')) }}"
+  no_log: true
+
+- name: Check CCF settings
+  ansible.builtin.set_fact:
+    ccf_settings_valid: >-
+      {{ ccf_settings.api_url is match('^https://[^/@?#\s]+/?$')
+         and ccf_settings.domain | length > 0
+         and ((ccf_settings.email | length > 0 and ccf_settings.password | length > 0
+               and ccf_settings.access_key | length == 0 and ccf_settings.secret_key | length == 0)
+              or (ccf_settings.access_key | length > 0 and ccf_settings.secret_key | length > 0
+                  and ccf_settings.email | length == 0 and ccf_settings.password | length == 0)) }}
+  no_log: true
+
+- name: Validate CCF settings
+  ansible.builtin.assert:
+    that:
+      - ccf_settings_valid
+    fail_msg: Set an HTTPS CCF_API_URL, CCF_DOMAIN, and exactly one complete credential pair.
+
+- name: Authenticate with CCF user credentials
+  ansible.builtin.uri:
+    url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/auth/login"
+    method: POST
+    body_format: json
+    body:
+      email: "{{ ccf_settings.email }}"
+      password: "{{ ccf_settings.password }}"
+      domainName: "{{ ccf_settings.domain }}"
+    validate_certs: true
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+    follow_redirects: none
+    status_code: 200
+    timeout: 20
+  register: ccf_login
+  failed_when: false
+  changed_when: false
+  no_log: true
+  when: ccf_settings.email | length > 0
+
+- name: Require a successful login and token
+  ansible.builtin.assert:
+    that:
+      - ccf_login.status | default(-1) | int == 200
+      - ccf_login.json.token | default('') | length > 0
+    fail_msg: "CCF login failed or returned no token (HTTP status {{ ccf_login.status | default(-1) }})."
+  when: ccf_settings.email | length > 0

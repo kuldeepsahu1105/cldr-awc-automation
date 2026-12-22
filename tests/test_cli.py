@@ -44,7 +44,8 @@ else:
 """)
         self.env = os.environ.copy()
         for key in ("CCF_API_URL", "CCF_DOMAIN", "CCF_EMAIL", "CCF_PASSWORD",
-                    "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE", "AWC_ENV_FILE"):
+                    "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE", "CCF_ORGANIZATION",
+                    "AWC_ENV_FILE"):
             self.env.pop(key, None)
         self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
         self.env["RECORD"] = str(self.record)
@@ -82,7 +83,7 @@ else:
         master, slave = pty.openpty()
         try:
             process = subprocess.Popen(
-                ["bash", str(ROOT / "awc")], cwd=ROOT, env=self.env,
+                ["bash", str(ROOT / "ccf")], cwd=ROOT, env=self.env,
                 stdin=slave, stdout=slave, stderr=slave,
             )
             os.close(slave)
@@ -94,11 +95,17 @@ else:
                 os.close(slave)
             os.close(master)
         result = subprocess.run(
-            ["bash", str(ROOT / "awc")], cwd=ROOT, env=self.env,
+            ["bash", str(ROOT / "ccf")], cwd=ROOT, env=self.env,
             text=True, capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("needs a terminal", result.stderr)
+        result = subprocess.run(
+            ["bash", str(ROOT / "awc"), "projects"], cwd=ROOT, env=self.env,
+            text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Use ./ccf", result.stderr)
 
     def test_hosts_requires_explicit_inventory(self):
         result = subprocess.run(
@@ -202,7 +209,7 @@ else:
         self.assertNotIn("test-secret", result.stdout + result.stderr)
 
         for command in (
-            ["bash", str(ROOT / "awc"), "projects", "--env", str(env_file)],
+            ["bash", str(ROOT / "ccf"), "projects", "--env", str(env_file)],
             ["make", "-s", "projects", f"AWC_ENV_FILE={env_file}"],
         ):
             result = subprocess.run(
@@ -254,6 +261,20 @@ else:
                     self.end_headers()
                     return
                 query = urllib.parse.urlsplit(self.path)
+                if query.path == "/api/v1/users/userinfo":
+                    self.respond({"data": {"domain": {"domainId": 10}}})
+                    return
+                if query.path == "/api/v1/organizations/list":
+                    if urllib.parse.parse_qs(query.query) != {"DomainId": ["10"]}:
+                        self.send_response(400)
+                        self.end_headers()
+                        return
+                    self.respond([
+                        {"id": 7, "name": "team-a", "domainId": 10},
+                        {"id": 8, "name": "team-b", "domainId": 10},
+                        {"id": 9, "name": "other", "domainId": 11},
+                    ])
+                    return
                 offset = int(urllib.parse.parse_qs(query.query)["Offset"][0])
                 if query.path != "/api/v1/projects" or offset not in (0, 1):
                     self.send_response(400)
@@ -300,6 +321,29 @@ else:
         self.assertIn("project-2", result.stdout)
         for secret in ("file-secret", "override-secret", "private-token"):
             self.assertNotIn(secret, result.stdout + result.stderr)
+
+        env = self.env.copy()
+        env["CCF_AUTOMATION_ENV_FILE"] = str(env_file)
+        context_command = [
+            "ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
+            str(ROOT / "playbooks/ccf-context.yml"),
+        ]
+        result = subprocess.run(context_command, cwd=ROOT, env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CCF_ORGANIZATION", result.stdout)
+        env["CCF_ORGANIZATION"] = "team-b"
+        result = subprocess.run(context_command, cwd=ROOT, env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("team-b", result.stdout)
+        self.assertNotIn("team-a", result.stdout)
+        for secret in ("file-secret", "override-secret", "private-token"):
+            self.assertNotIn(secret, result.stdout + result.stderr)
+        result = subprocess.run(
+            ["bash", str(ROOT / "ccf"), "context", "--env", str(env_file)],
+            cwd=ROOT, env=env, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("team-b", result.stdout)
 
     def test_dotenv_does_not_execute_shell(self):
         env_file = Path(self.tmp.name) / "settings.env"

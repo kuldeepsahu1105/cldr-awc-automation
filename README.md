@@ -40,30 +40,55 @@ quote values containing spaces or `#`.
 
 ### 3. List CCF projects
 
-Choose the interactive menu:
+Choose the interactive CCF menu:
 
 ```sh
-./awc
+./ccf
 # or: make menu
 ```
 
 Or run the read-only operation directly, including from scripts:
 
 ```sh
-./awc projects
+./ccf projects
 # or: make projects
 ```
 
 Both use `config/awc.env` by default. To use another file:
 
 ```sh
-./awc projects --env /private/path/awc.env
+./ccf projects --env /private/path/awc.env
 # or: make projects AWC_ENV_FILE=/private/path/awc.env
 ```
 
 The command authenticates to CCF and lists projects through its public API.
-It validates TLS and does not change CCF resources. Run `./awc --help` or
-`make help` for the available commands.
+It validates TLS and does not change CCF resources. Run `./ccf --help` or
+`make help` for the available CCF commands. `./awc` is reserved for AWC
+operations; none are implemented yet.
+
+## Ansible playbooks
+
+The existing-CCF playbooks share `playbooks/tasks/ccf-auth.yml` for loading
+`awc.env` and authenticating. `playbooks/ccf-context.yml` also resolves the
+authenticated domain and a single organization. If the domain contains more
+than one organization, set `CCF_ORGANIZATION` to its exact name in `awc.env`
+or the environment; ambiguous or missing matches fail.
+
+Run this read-only playbook using `./ccf context`, `make context`, or directly:
+
+```sh
+export CCF_AUTOMATION_ENV_FILE="$PWD/config/awc.env"
+ansible-playbook -i inventory/hosts.yml playbooks/ccf-context.yml
+```
+
+Identity and access operations such as domain and organization changes, SSO
+and LDAP integration, users and groups, profiles and robot creation are not
+implemented yet. They will require separate playbooks and explicit safety checks;
+context discovery does not modify any of them.
+
+A separate AWS CLI-style command-line client for the CCF and AWC REST APIs is a
+future addition. It is not implemented; `./ccf` and `./awc` are the parent
+wrappers, not that API client.
 
 ## Additional checks
 

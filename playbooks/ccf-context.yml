@@ -1,0 +1,17 @@
+---
+- name: Resolve existing CCF domain and organization
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Load CCF authentication
+      ansible.builtin.import_tasks: tasks/ccf-auth.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-identity.yml
+
+    - name: Show selected CCF context
+      ansible.builtin.debug:
+        msg:
+          domain_id: "{{ ccf_domain_id }}"
+          organization_id: "{{ ccf_organization_id }}"
+          organization_name: "{{ ccf_organization_name }}"

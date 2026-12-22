@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+env_file="${AWC_ENV_FILE:-"$root/config/awc.env"}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./ccf                       Interactive CCF menu
+  ./ccf projects [--env FILE] List existing CCF projects
+  ./ccf context [--env FILE]  Resolve CCF domain and organization
+
+The default configuration file is config/awc.env. Set AWC_ENV_FILE to
+override it. Both operations are read-only.
+EOF
+}
+
+run_operation() {
+  bash "$root/bin/cluster" "$1" "$env_file"
+}
+
+menu() {
+  [[ -t 0 ]] || { echo "The interactive CCF menu needs a terminal. Use ./ccf projects or ./ccf context for non-interactive use." >&2; return 1; }
+  local choice entered action
+  while true; do
+    printf '\nCCF operations\n  1. List existing projects\n  2. Resolve domain and organization\n  0. Exit\n' >&2
+    read -r -p "Choose an option: " choice || return 1
+    case "$choice" in
+      0) return 0 ;;
+      1) action=projects ;;
+      2) action=context ;;
+      *) echo "Choose 1, 2 or 0." >&2; continue ;;
+    esac
+    printf 'Configuration file [%s]: ' "$env_file" >&2
+    read -r entered || return 1
+    [[ -z "$entered" ]] || env_file=$entered
+    if ! run_operation "$action"; then
+      echo "CCF operation failed. Check the configuration and try again." >&2
+    fi
+  done
+}
+
+case "${1:-}" in
+  '') menu ;;
+  -h|--help|help)
+    [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    usage ;;
+  projects|context)
+    action=$1
+    shift
+    if [[ $# -gt 0 ]]; then
+      [[ $# -eq 2 && $1 == --env && -n $2 ]] || { usage >&2; exit 2; }
+      env_file=$2
+    fi
+    run_operation "$action" ;;
+  *) usage >&2; exit 2 ;;
+esac

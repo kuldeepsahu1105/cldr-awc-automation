@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 usage() {
   echo "Usage: bash bin/cluster hosts INVENTORY.yml|INVENTORY.ini" >&2
-  echo "       bash bin/cluster projects awc.env" >&2
+  echo "       bash bin/cluster {projects|context} awc.env" >&2
   echo "       bash bin/cluster {project|preflight|validate|plan|apply|status|health} CONFIG.yml [INVENTORY]" >&2
 }
 if [[ $# -lt 2 || $# -gt 3 ]]; then usage; exit 2; fi
@@ -15,11 +15,11 @@ if [[ "$action" == hosts ]]; then
   [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
   exec ansible-playbook -i "$2" "$root/playbooks/hosts.yml"
 fi
-if [[ "$action" == projects ]]; then
+if [[ "$action" == projects || "$action" == context ]]; then
   [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
   env_file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
   export CCF_AUTOMATION_ENV_FILE="$env_file"
-  exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/ccf-projects.yml"
+  exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/ccf-$action.yml"
 fi
 config=$2
 inventory=${3:-"$root/inventory/hosts.yml"}
