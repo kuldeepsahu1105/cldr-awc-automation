@@ -1,39 +1,75 @@
-# CDK / CCF automation
+# AWC on CCF automation
 
-An Ansible and shell **foundation**, not yet a complete end-to-end AWC
-automation. It invokes a separately supplied `ccf-install` v2 container; it
-does not implement CDK or require building Go code. No provider or live cluster
-has been validated.
+Ansible and shell automation for an existing CCF instance. **This is a
+foundation:** the currently available CCF operation lists existing projects;
+it does not yet create a cluster or install AWC. No live CCF or provider has
+been validated.
 
-## What works
+## Get started
 
-- Check local installer inputs, Docker and optional SSH inventory.
-- Check explicitly inventoried Linux hosts directly over SSH, optionally
-  requiring passwordless sudo, without Docker or cloud credentials.
-- Run CCF installer config validation, plan, apply and status.
-- Check readiness of nodes on an existing Kubernetes cluster.
-- Inspect an existing CCF project by exact ID, organization and name over the
-  public CCF API using robot-account credentials.
+### 1. Prerequisites
 
-## Existing CCF project
-
-To discover projects, copy `config/awc.env.example` to a private `awc.env`,
-set the API URL, domain and either the user or robot credential pair, then run:
+Install Python 3 and Ansible on the controller. You need an existing CCF API
+endpoint, its domain, and either user credentials or an existing robot key
+with permission to list projects.
 
 ```sh
-bash bin/cluster projects /private/path/awc.env
+git clone https://github.com/kuldeepsahu1105/cldr-awc-automation.git
+cd cldr-awc-automation
+python3 -m venv .venv
+source .venv/bin/activate
+pip install ansible-core
 ```
 
-The matching `CCF_*` environment variables override file values, including
-empty values. Provide sensitive values through the environment if preferred.
-If the file contains credentials, restrict its permissions and keep it outside
-version control.
-The file is parsed as literal `KEY=value` assignments, not sourced as shell:
-no substitutions or expansions are executed. Quote values containing spaces
-or `#`. Additional uppercase settings may be present but are not yet used.
-Use one credential method at a time; set `CCF_CA_FILE` to a trusted
-PEM bundle for a private CA. The listing is read-only and requires access to
-the public CCF projects API.
+### 2. Configure CCF access
+
+```sh
+cp config/awc.env.example config/awc.env
+chmod 600 config/awc.env
+```
+
+Edit `config/awc.env` and set `CCF_API_URL`, `CCF_DOMAIN`, and **one** of
+`CCF_EMAIL`/`CCF_PASSWORD` or `CCF_ACCESS_KEY`/`CCF_SECRET_KEY`. Set
+`CCF_CA_FILE` to a trusted PEM bundle if CCF uses a private CA.
+
+Matching `CCF_*` environment variables override the file, including empty
+values. You can provide passwords or keys through the environment instead of
+storing them in the file. Keep populated files private and out of version
+control. Values are parsed as literal assignments, not executed or expanded;
+quote values containing spaces or `#`.
+
+### 3. List CCF projects
+
+Choose the interactive menu:
+
+```sh
+./awc
+# or: make menu
+```
+
+Or run the read-only operation directly, including from scripts:
+
+```sh
+./awc projects
+# or: make projects
+```
+
+Both use `config/awc.env` by default. To use another file:
+
+```sh
+./awc projects --env /private/path/awc.env
+# or: make projects AWC_ENV_FILE=/private/path/awc.env
+```
+
+The command authenticates to CCF and lists projects through its public API.
+It validates TLS and does not change CCF resources. Run `./awc --help` or
+`make help` for the available commands.
+
+## Additional checks
+
+The existing lower-level `bin/cluster` commands also check SSH hosts,
+Kubernetes readiness, and an exact CCF project identity. They are separate
+from the `awc.env` workflow and are not an AWC deployment pipeline.
 
 Copy `config/ccf.example.yml` to `config/ccf.local.yml`, set the CCF API URL,
 organization ID, project ID and exact name, and optionally the CA bundle.
@@ -60,7 +96,7 @@ unresolved, CDK cloud configuration for AWS/GCE/Azure as incomplete, and CDK
 scaling as unsupported. Check the actual installer release before relying on
 these capabilities.
 
-## Setup
+## Optional: CCF installer
 
 Install Ansible, Docker and, for health checks, kubectl. Obtain a verified
 `ccf-install` v2 image, registry access, a license and the installer's
@@ -135,3 +171,11 @@ this as an end-to-end deployment until those workflows and the relevant
 provider integrations are implemented and tested. The AWS reference uses
 [terraform-cldr-csk-prereqs-aws-deployer](https://github.com/kuldeepsahu1105/terraform-cldr-csk-prereqs-aws-deployer);
 the reference does not establish equivalent Azure or GCP contracts.
+
+### Future infrastructure reference
+
+The [Taikun Terraform provider](https://github.com/itera-io/terraform-provider-taikun)
+and its [Terraform Registry documentation](https://registry.terraform.io/providers/itera-io/taikun/latest)
+are references for future CCF resource and infrastructure automation. They are
+not integrated or validated by this project; verify supported resources and
+provider compatibility before using them.

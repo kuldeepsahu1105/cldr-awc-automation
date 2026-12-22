@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+env_file="${AWC_ENV_FILE:-"$root/config/awc.env"}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./awc                     Interactive menu
+  ./awc projects            List existing CCF projects
+  ./awc projects --env FILE Use another awc.env file
+
+The default configuration file is config/awc.env. Set AWC_ENV_FILE to
+override it. Project discovery is read-only; deployment is not yet available.
+EOF
+}
+
+projects() {
+  bash "$root/bin/cluster" projects "$env_file"
+}
+
+menu() {
+  [[ -t 0 ]] || { echo "The interactive menu needs a terminal. Use ./awc projects for non-interactive use." >&2; return 1; }
+  local choice entered
+  while true; do
+    printf '\nAWC on CCF\n  1. List existing CCF projects\n  0. Exit\n' >&2
+    read -r -p "Choose an option: " choice || return 1
+    case "$choice" in
+      0) return 0 ;;
+      1)
+        printf 'Configuration file [%s]: ' "$env_file" >&2
+        read -r entered || return 1
+        [[ -z "$entered" ]] || env_file=$entered
+        if ! projects; then
+          echo "Project discovery failed. Check the configuration and try again." >&2
+        fi
+        ;;
+      *) echo "Choose 1 or 0." >&2 ;;
+    esac
+  done
+}
+
+case "${1:-}" in
+  '') menu ;;
+  -h|--help|help)
+    [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    usage ;;
+  projects)
+    shift
+    if [[ $# -gt 0 ]]; then
+      [[ $# -eq 2 && $1 == --env && -n $2 ]] || { usage >&2; exit 2; }
+      env_file=$2
+    fi
+    projects ;;
+  *) usage >&2; exit 2 ;;
+esac

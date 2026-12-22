@@ -1,6 +1,7 @@
 import json
 import os
 import http.server
+import pty
 from pathlib import Path
 import ssl
 import subprocess
@@ -43,7 +44,7 @@ else:
 """)
         self.env = os.environ.copy()
         for key in ("CCF_API_URL", "CCF_DOMAIN", "CCF_EMAIL", "CCF_PASSWORD",
-                    "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE"):
+                    "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE", "AWC_ENV_FILE"):
             self.env.pop(key, None)
         self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
         self.env["RECORD"] = str(self.record)
@@ -76,6 +77,28 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("interactive terminal", result.stderr)
         self.assertFalse(self.record.exists())
+
+    def test_interactive_menu_and_noninteractive_guard(self):
+        master, slave = pty.openpty()
+        try:
+            process = subprocess.Popen(
+                ["bash", str(ROOT / "awc")], cwd=ROOT, env=self.env,
+                stdin=slave, stdout=slave, stderr=slave,
+            )
+            os.close(slave)
+            slave = None
+            os.write(master, b"0\n")
+            self.assertEqual(process.wait(timeout=10), 0)
+        finally:
+            if slave is not None:
+                os.close(slave)
+            os.close(master)
+        result = subprocess.run(
+            ["bash", str(ROOT / "awc")], cwd=ROOT, env=self.env,
+            text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs a terminal", result.stderr)
 
     def test_hosts_requires_explicit_inventory(self):
         result = subprocess.run(
@@ -163,7 +186,7 @@ else:
         self.assertIn("target", result.stdout)
         self.assertNotIn("test-secret", result.stdout + result.stderr)
 
-        env_file = path / "robot.env"
+        env_file = path / "robot credentials.env"
         env_file.write_text(
             f'CCF_API_URL=https://localhost:{server.server_port}\n'
             f'CCF_CA_FILE="{cert}"\nCCF_DOMAIN=example\n'
@@ -177,6 +200,17 @@ else:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("target", result.stdout)
         self.assertNotIn("test-secret", result.stdout + result.stderr)
+
+        for command in (
+            ["bash", str(ROOT / "awc"), "projects", "--env", str(env_file)],
+            ["make", "-s", "projects", f"AWC_ENV_FILE={env_file}"],
+        ):
+            result = subprocess.run(
+                command, cwd=ROOT, env=self.env, text=True, capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("target", result.stdout)
+            self.assertNotIn("test-secret", result.stdout + result.stderr)
 
         data = json.loads(self.config.read_text())
         data["ccf_project_name"] = "different"

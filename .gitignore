@@ -1,5 +1,6 @@
 .DS_Store
 .ansible/
+.venv/
 config/local.yml
 config/ccf.local.yml
 config/awc.env
