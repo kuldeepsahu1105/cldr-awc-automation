@@ -1,0 +1,33 @@
+---
+- name: Check an existing Kubernetes cluster
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require kubeconfig
+      ansible.builtin.assert:
+        that:
+          - ccf_kubeconfig is defined
+          - ccf_kubeconfig | length > 0
+        fail_msg: Set ccf_kubeconfig to the existing cluster kubeconfig.
+
+    - name: Query Kubernetes nodes
+      ansible.builtin.command:
+        argv: [kubectl, --kubeconfig, "{{ ccf_kubeconfig }}", get, nodes, -o, json]
+      register: nodes
+      changed_when: false
+
+    - name: Check that nodes exist
+      ansible.builtin.assert:
+        that:
+          - (nodes.stdout | from_json)['items'] | length > 0
+        fail_msg: Kubernetes returned no nodes.
+
+    - name: Check readiness of each node
+      ansible.builtin.assert:
+        that:
+          - item.status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length == 1
+        fail_msg: "Node {{ item.metadata.name }} is not Ready."
+        success_msg: "Node {{ item.metadata.name }} is Ready."
+      loop: "{{ (nodes.stdout | from_json)['items'] }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"

@@ -1,0 +1,16 @@
+---
+# These are controller-side paths. Do not put credentials in this file.
+ccf_config_dir: /absolute/path/to/private-ccf-config
+ccf_install_image: docker-private.infra.cloudera.com/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
+# Optional, for an existing cluster. The file is mounted read-only.
+ccf_kubeconfig: ""
+# Use legacy only for a cluster created with the legacy stack.
+ccf_stack: cdk
+# Empty uses STAGES in bootstrap.env. Otherwise select stages explicitly.
+ccf_stages: []
+# Optional, e.g. linux/amd64 for a verified image on an ARM controller.
+ccf_docker_platform: ""
+# Host networking is documented by the installer; verify support on your host.
+ccf_docker_network: host
+# Set true to require passwordless sudo on all inventoried hosts.
+ccf_require_sudo: false

@@ -1,0 +1,8 @@
+---
+# Existing CCF API and the exact project to inspect.
+ccf_api_url: https://api.ccf.example.com
+ccf_organization_id: 1
+ccf_project_id: 1
+ccf_project_name: replace-with-exact-project-name
+# Optional CA bundle for a private CCF issuer. TLS verification stays enabled.
+# ccf_api_ca_path: /absolute/path/to/ca.pem

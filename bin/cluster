@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+usage() {
+  echo "Usage: bash bin/cluster hosts INVENTORY.yml|INVENTORY.ini" >&2
+  echo "       bash bin/cluster projects awc.env" >&2
+  echo "       bash bin/cluster {project|preflight|validate|plan|apply|status|health} CONFIG.yml [INVENTORY]" >&2
+}
+if [[ $# -lt 2 || $# -gt 3 ]]; then usage; exit 2; fi
+action=$1
+command -v ansible-playbook >/dev/null || { echo "ansible-playbook is required." >&2; exit 1; }
+export ANSIBLE_CONFIG="$root/ansible.cfg"
+if [[ "$action" == hosts ]]; then
+  [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
+  exec ansible-playbook -i "$2" "$root/playbooks/hosts.yml"
+fi
+if [[ "$action" == projects ]]; then
+  [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
+  env_file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+  export CCF_AUTOMATION_ENV_FILE="$env_file"
+  exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/ccf-projects.yml"
+fi
+config=$2
+inventory=${3:-"$root/inventory/hosts.yml"}
+[[ -f "$config" && -f "$inventory" ]] || { echo "Config or inventory file not found." >&2; exit 2; }
+common=(-i "$inventory" -e "@$config")
+case "$action" in
+  project)
+    exec ansible-playbook "${common[@]}" "$root/playbooks/ccf-project.yml"
+    ;;
+  preflight)
+    exec ansible-playbook "${common[@]}" "$root/playbooks/preflight.yml"
+    ;;
+  validate|plan|apply|status)
+    if [[ "$action" == apply ]]; then
+      [[ -t 0 ]] || { echo "Apply requires an interactive terminal." >&2; exit 1; }
+      printf 'Type apply to run the installer against the configured environment: ' >&2
+      read -r answer
+      [[ "$answer" == apply ]] || { echo "Cancelled." >&2; exit 1; }
+    fi
+    ansible-playbook "${common[@]}" "$root/playbooks/preflight.yml"
+    exec ansible-playbook "${common[@]}" -e "ccf_operation=$action" "$root/playbooks/ccf.yml"
+    ;;
+  health)
+    exec ansible-playbook "${common[@]}" "$root/playbooks/health.yml"
+    ;;
+  *) usage; exit 2 ;;
+esac

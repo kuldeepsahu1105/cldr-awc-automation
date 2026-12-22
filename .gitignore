@@ -1,0 +1,8 @@
+.DS_Store
+.ansible/
+config/local.yml
+config/ccf.local.yml
+config/awc.env
+inventory/local.yml
+*.retry
+__pycache__/

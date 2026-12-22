@@ -1,0 +1,58 @@
+---
+- name: Check controller prerequisites
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require explicit installer configuration
+      ansible.builtin.assert:
+        that:
+          - ccf_config_dir is defined
+          - ccf_config_dir is match('^/')
+          - "',' not in ccf_config_dir"
+          - (ccf_kubeconfig | default('') | length == 0) or (ccf_kubeconfig is match('^/') and ',' not in ccf_kubeconfig)
+          - ccf_install_image is defined
+          - ccf_install_image | length > 0
+          - "'REPLACE_WITH_VERIFIED_TAG' not in ccf_install_image"
+        fail_msg: Set absolute paths without commas and a verified ccf_install_image in your config.
+
+    - name: Check configuration directory
+      ansible.builtin.stat:
+        path: "{{ ccf_config_dir }}"
+      register: config_directory
+
+    - name: Check bootstrap configuration
+      ansible.builtin.stat:
+        path: "{{ ccf_config_dir }}/bootstrap.env"
+      register: bootstrap_file
+
+    - name: Check license
+      ansible.builtin.stat:
+        path: "{{ ccf_config_dir }}/license.txt"
+      register: license_file
+
+    - name: Check optional existing-cluster kubeconfig
+      ansible.builtin.stat:
+        path: "{{ ccf_kubeconfig }}"
+      register: kubeconfig_file
+      when: ccf_kubeconfig | default('') | length > 0
+
+    - name: Validate required files
+      ansible.builtin.assert:
+        that:
+          - config_directory.stat.isdir | default(false)
+          - bootstrap_file.stat.isreg | default(false)
+          - license_file.stat.isreg | default(false)
+          - (ccf_kubeconfig | default('') | length == 0) or (kubeconfig_file.stat.isreg | default(false))
+        fail_msg: Configuration directory, bootstrap.env, license.txt, or the specified kubeconfig is missing.
+
+    - name: Check Docker availability
+      ansible.builtin.command:
+        argv: [docker, info, --format, "{{ '{{' }}.ServerVersion{{ '}}' }}"]
+      changed_when: false
+
+- name: Check explicitly inventoried hosts over SSH
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Test SSH and remote Python
+      ansible.builtin.ping:
