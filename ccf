@@ -8,11 +8,14 @@ usage() {
   cat <<'EOF'
 Usage:
   ./ccf                       Interactive CCF menu
-  ./ccf projects [--env FILE] List existing CCF projects
-  ./ccf context [--env FILE]  Resolve CCF domain and organization
+  ./ccf projects              List existing CCF projects
+  ./ccf context               Resolve CCF domain and organization
+  ./ccf access-profile        Create or reconcile the SSH access profile
+  ./ccf robot                 Create or reuse the robot account
+  ./ccf ensure-project        Create or reuse the project (not a cluster)
 
 The default configuration file is config/awc.env. Set AWC_ENV_FILE to
-override it. Both operations are read-only.
+override it. Resource operations can modify CCF.
 EOF
 }
 
@@ -21,20 +24,20 @@ run_operation() {
 }
 
 menu() {
-  [[ -t 0 ]] || { echo "The interactive CCF menu needs a terminal. Use ./ccf projects or ./ccf context for non-interactive use." >&2; return 1; }
-  local choice entered action
+  [[ -t 0 ]] || { echo "The interactive CCF menu needs a terminal. Use ./ccf --help for non-interactive commands." >&2; return 1; }
+  local choice action
   while true; do
-    printf '\nCCF operations\n  1. List existing projects\n  2. Resolve domain and organization\n  0. Exit\n' >&2
+    printf '\nCCF operations\n  1. List existing projects\n  2. Resolve domain and organization\n  3. Create or reconcile SSH access profile\n  4. Create or reuse robot account\n  5. Create or reuse project (not cluster)\n  0. Exit\n' >&2
     read -r -p "Choose an option: " choice || return 1
     case "$choice" in
       0) return 0 ;;
       1) action=projects ;;
       2) action=context ;;
-      *) echo "Choose 1, 2 or 0." >&2; continue ;;
+      3) action=access-profile ;;
+      4) action=robot ;;
+      5) action=ensure-project ;;
+      *) echo "Choose a listed option or 0." >&2; continue ;;
     esac
-    printf 'Configuration file [%s]: ' "$env_file" >&2
-    read -r entered || return 1
-    [[ -z "$entered" ]] || env_file=$entered
     if ! run_operation "$action"; then
       echo "CCF operation failed. Check the configuration and try again." >&2
     fi
@@ -46,13 +49,8 @@ case "${1:-}" in
   -h|--help|help)
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
     usage ;;
-  projects|context)
-    action=$1
-    shift
-    if [[ $# -gt 0 ]]; then
-      [[ $# -eq 2 && $1 == --env && -n $2 ]] || { usage >&2; exit 2; }
-      env_file=$2
-    fi
-    run_operation "$action" ;;
+  projects|context|access-profile|robot|ensure-project)
+    [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    run_operation "$1" ;;
   *) usage >&2; exit 2 ;;
 esac

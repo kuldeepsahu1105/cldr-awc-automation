@@ -45,7 +45,10 @@ else:
         self.env = os.environ.copy()
         for key in ("CCF_API_URL", "CCF_DOMAIN", "CCF_EMAIL", "CCF_PASSWORD",
                     "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE", "CCF_ORGANIZATION",
-                    "AWC_ENV_FILE"):
+                    "CCF_ACCESS_PROFILE_NAME", "CCF_SSH_USER", "CCF_SSH_PUBLIC_KEY",
+                    "CCF_SSH_PUBLIC_KEY_FILE", "CCF_ROBOT_NAME", "CCF_ROBOT_SCOPES",
+                    "CCF_ROBOT_CREDENTIAL_DIR", "CCF_PROJECT_NAME",
+                    "CCF_CLOUD_CREDENTIAL_NAME", "AWC_ENV_FILE", "PREFIX"):
             self.env.pop(key, None)
         self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
         self.env["RECORD"] = str(self.record)
@@ -106,6 +109,39 @@ else:
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Use ./ccf", result.stderr)
+        result = subprocess.run(
+            ["bash", str(ROOT / "ccf"), "projects", "--env", "ignored"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_interactive_menu_uses_config_without_prompting(self):
+        env_file = Path(self.tmp.name) / "awc.env"
+        env_file.touch()
+        env = self.env.copy()
+        env["AWC_ENV_FILE"] = str(env_file)
+        self.make_executable("ansible-playbook", """#!/usr/bin/env python3
+import os
+with open(os.environ["RECORD"], "w") as f:
+    f.write(os.environ["CCF_AUTOMATION_ENV_FILE"])
+""")
+        master, slave = pty.openpty()
+        try:
+            process = subprocess.Popen(
+                ["bash", str(ROOT / "ccf")], cwd=ROOT, env=env,
+                stdin=slave, stdout=slave, stderr=slave,
+            )
+            os.close(slave)
+            slave = None
+            os.write(master, b"1\n0\n")
+            self.assertEqual(process.wait(timeout=10), 0)
+            output = os.read(master, 8192).decode()
+            self.assertNotIn("Configuration file", output)
+            self.assertEqual(self.record.read_text(), str(env_file))
+        finally:
+            if slave is not None:
+                os.close(slave)
+            os.close(master)
 
     def test_hosts_requires_explicit_inventory(self):
         result = subprocess.run(
@@ -208,12 +244,14 @@ else:
         self.assertIn("target", result.stdout)
         self.assertNotIn("test-secret", result.stdout + result.stderr)
 
+        wrapper_env = self.env.copy()
+        wrapper_env["AWC_ENV_FILE"] = str(env_file)
         for command in (
-            ["bash", str(ROOT / "ccf"), "projects", "--env", str(env_file)],
+            ["bash", str(ROOT / "ccf"), "projects"],
             ["make", "-s", "projects", f"AWC_ENV_FILE={env_file}"],
         ):
             result = subprocess.run(
-                command, cwd=ROOT, env=self.env, text=True, capture_output=True,
+                command, cwd=ROOT, env=wrapper_env, text=True, capture_output=True,
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("target", result.stdout)
@@ -338,8 +376,9 @@ else:
         self.assertNotIn("team-a", result.stdout)
         for secret in ("file-secret", "override-secret", "private-token"):
             self.assertNotIn(secret, result.stdout + result.stderr)
+        env["AWC_ENV_FILE"] = str(env_file)
         result = subprocess.run(
-            ["bash", str(ROOT / "ccf"), "context", "--env", str(env_file)],
+            ["bash", str(ROOT / "ccf"), "context"],
             cwd=ROOT, env=env, text=True, capture_output=True,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -356,6 +395,321 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(marker.exists())
         self.assertEqual(json.loads(result.stdout)["CCF_PASSWORD"], f"$(touch {marker})")
+
+    def test_access_profile_create_reuse_update_and_ambiguity(self):
+        path = Path(self.tmp.name)
+        cert, key = path / "cert.pem", path / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", str(key), "-out", str(cert), "-days", "1",
+             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        state = {"profiles": [], "users": [], "writes": []}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def respond(self, obj, status=200):
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(obj).encode())
+
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                body = json.loads(self.rfile.read(length))
+                if self.path == "/api/v1/auth/login":
+                    if body != {"email": "operator@example.com", "password": "private-password", "domainName": "example"}:
+                        self.respond({}, 401)
+                    else:
+                        self.respond({"token": "private-token"})
+                    return
+                if self.headers.get("Authorization") != "Bearer private-token":
+                    self.respond({}, 401)
+                    return
+                state["writes"].append((self.path, body))
+                if self.path == "/api/v1/accessprofiles/create":
+                    state["profiles"].append({"id": 42, "name": body["name"], "organizationId": body["organizationId"], "isLocked": False})
+                    state["users"] = [{"id": 21, **body["sshUsers"][0]}]
+                    self.respond({"id": "42", "status": 200, "isError": False})
+                elif self.path == "/api/v1/sshusers/edit":
+                    state["users"] = [{"id": body["id"], "name": body["name"], "sshPublicKey": body["sshPublicKey"]}]
+                    self.respond({})
+                elif self.path == "/api/v1/sshusers/create":
+                    state["users"].append({"id": 22, "name": body["name"], "sshPublicKey": body["sshPublicKey"]})
+                    self.respond({"id": "22", "status": 200, "isError": False})
+                else:
+                    self.respond({}, 404)
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != "Bearer private-token":
+                    self.respond({}, 401)
+                    return
+                query = urllib.parse.urlsplit(self.path)
+                if query.path == "/api/v1/users/userinfo":
+                    self.respond({"data": {"domain": {"domainId": 10}}})
+                elif query.path == "/api/v1/organizations/list":
+                    self.respond([{"id": 7, "name": "team", "domainId": 10}])
+                elif query.path == "/api/v1/accessprofiles":
+                    params = urllib.parse.parse_qs(query.query)
+                    if params.get("OrganizationId") != ["7"]:
+                        self.respond({}, 400)
+                        return
+                    offset = int(params["Offset"][0])
+                    page = state["profiles"][offset:offset + 1]
+                    more = offset + len(page) < len(state["profiles"])
+                    self.respond({"data": page, "offset": offset, "limit": 100,
+                                  "totalCount": len(state["profiles"]), "hasMore": more,
+                                  "nextOffset": offset + len(page) if more else None})
+                elif query.path == "/api/v1/sshusers/list/42":
+                    self.respond(state["users"])
+                else:
+                    self.respond({}, 404)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        public_key_file = path / "operator public key.pub"
+        public_key_file.write_text("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeExample test\n")
+        env_file = path / "awc.env"
+        env_file.write_text(
+            f'CCF_API_URL=https://localhost:{server.server_port}\nCCF_CA_FILE="{cert}"\n'
+            'CCF_DOMAIN=example\nCCF_EMAIL=operator@example.com\nCCF_PASSWORD=private-password\n'
+            'PREFIX=team\n'
+            f'CCF_SSH_PUBLIC_KEY_FILE="{public_key_file}"\n'
+        )
+        env = self.env.copy()
+        env.pop("CCF_AUTOMATION_ENV_FILE", None)
+        env["AWC_ENV_FILE"] = str(env_file)
+        command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
+                   str(ROOT / "playbooks/ccf-access-profile.yml")]
+
+        def run():
+            return subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
+
+        result = subprocess.run(command + ["--check"], cwd=ROOT, env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Check mode is not supported", result.stdout)
+        self.assertEqual(state["writes"], [])
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([entry[0] for entry in state["writes"]], ["/api/v1/accessprofiles/create"])
+        self.assertEqual(state["writes"][0][1]["name"], "team-awc-node-ssh")
+        self.assertEqual(state["users"][0]["name"], "awcadmin")
+        self.assertNotIn("private-password", result.stdout + result.stderr)
+        self.assertNotIn("private-token", result.stdout + result.stderr)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(state["writes"]), 1)
+        state["users"] = []
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["writes"][-1][0], "/api/v1/sshusers/create")
+        env["CCF_SSH_PUBLIC_KEY_FILE"] = ""
+        env["CCF_SSH_PUBLIC_KEY"] = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIChanged test"
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["writes"][-1][0], "/api/v1/sshusers/edit")
+        self.assertEqual(state["users"][0]["sshPublicKey"], env["CCF_SSH_PUBLIC_KEY"])
+        state["profiles"].append({"id": 43, "name": "team-awc-node-ssh", "organizationId": 7, "isLocked": False})
+        writes_before = len(state["writes"])
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Multiple matching access profiles", result.stdout)
+        self.assertEqual(len(state["writes"]), writes_before)
+        state["profiles"].pop()
+        state["profiles"][0]["isLocked"] = True
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("locked", result.stdout)
+        self.assertEqual(len(state["writes"]), writes_before)
+        state["profiles"][0]["isLocked"] = False
+        state["users"].append(dict(state["users"][0], id=999))
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Multiple matching SSH users", result.stdout)
+        self.assertEqual(len(state["writes"]), writes_before)
+
+    def test_robot_creation_persistence_reuse_and_uncertain_failure(self):
+        path = Path(self.tmp.name)
+        cert, key = path / "cert.pem", path / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", str(key), "-out", str(cert), "-days", "1",
+             "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        state = {"robots": [{
+            "userId": "other-robot", "domainId": 10, "organizationId": 7,
+            "name": "unrelated", "accessKey": "unrelated-access",
+            "isActive": True, "scopes": ["catalog", "projects"],
+        }], "creates": 0, "fail_create": False}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def respond(self, obj, status=200):
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(obj).encode())
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/v1/auth/login":
+                    if body != {"email": "operator@example.com", "password": "login-private", "domainName": "example"}:
+                        self.respond({}, 401)
+                    else:
+                        self.respond({"token": "token-private"})
+                    return
+                if self.headers.get("Authorization") != "Bearer token-private":
+                    self.respond({}, 401)
+                    return
+                if self.path == "/api/v1/robot/checker":
+                    self.respond({})
+                elif self.path == "/api/v1/robot/create":
+                    state["creates"] += 1
+                    if body.get("scopes") != ["catalog", "projects"] or body.get("organizationId") != 7:
+                        self.respond({}, 400)
+                        return
+                    state["robots"].append({
+                        "userId": "robot-1", "domainId": body["domainId"],
+                        "organizationId": body["organizationId"], "name": body["name"],
+                        "accessKey": "robot-access-private", "isActive": True,
+                        "scopes": body["scopes"],
+                    })
+                    if state["fail_create"]:
+                        self.respond({}, 500)
+                    else:
+                        self.respond({"accessKey": "robot-access-private", "secretKey": "robot-secret-private"})
+                else:
+                    self.respond({}, 404)
+
+            def do_GET(self):
+                if self.headers.get("Authorization") != "Bearer token-private":
+                    self.respond({}, 401)
+                    return
+                query = urllib.parse.urlsplit(self.path)
+                if query.path == "/api/v1/users/userinfo":
+                    self.respond({"data": {"domain": {"domainId": 10}}})
+                elif query.path == "/api/v1/organizations/list":
+                    self.respond([{"id": 7, "name": "team", "domainId": 10}])
+                elif query.path == "/api/v1/robot/scope-list":
+                    self.respond([{"key": "projects"}, {"key": "catalog"}])
+                elif query.path == "/api/v1/robot/list":
+                    params = urllib.parse.parse_qs(query.query)
+                    if params.get("DomainId") != ["10"] or params.get("OrganizationId") != ["7"]:
+                        self.respond({}, 400)
+                        return
+                    offset = int(params["Offset"][0])
+                    page = state["robots"][offset:offset + 1]
+                    more = offset + len(page) < len(state["robots"])
+                    self.respond({"data": page, "offset": offset, "limit": 100,
+                                  "totalCount": len(state["robots"]), "hasMore": more,
+                                  "nextOffset": offset + len(page) if more else None})
+                else:
+                    self.respond({}, 404)
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+        env_file = path / "awc.env"
+        env_file.write_text(
+            f'CCF_API_URL=https://localhost:{server.server_port}\nCCF_CA_FILE="{cert}"\n'
+            'CCF_DOMAIN=example\nCCF_EMAIL=operator@example.com\nCCF_PASSWORD=login-private\n'
+            'PREFIX=team\n'
+        )
+        env = self.env.copy()
+        env["AWC_ENV_FILE"] = str(env_file)
+        env["CCF_ROBOT_CREDENTIAL_DIR"] = str(path / "private credentials")
+        command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
+                   str(ROOT / "playbooks/ccf-robot-user.yml")]
+
+        def run():
+            return subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
+
+        result = subprocess.run(command + ["--check"], cwd=ROOT, env=env, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Check mode is not supported", result.stdout)
+        self.assertEqual(state["creates"], 0)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        credentials = Path(env["CCF_ROBOT_CREDENTIAL_DIR"]) / "team-awc-robot-org-7.json"
+        pending = credentials.with_name(credentials.name + ".pending")
+        self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(credentials.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(json.loads(credentials.read_text())["secretKey"], "robot-secret-private")
+        self.assertFalse(pending.exists())
+        self.assertEqual(state["creates"], 1)
+        for secret in ("login-private", "token-private", "robot-access-private", "robot-secret-private"):
+            self.assertNotIn(secret, result.stdout + result.stderr)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["creates"], 1)
+        credentials.chmod(0o644)
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("storage is not private", result.stdout)
+        self.assertEqual(state["creates"], 1)
+        credentials.chmod(0o600)
+        remote_robot = state["robots"].pop()
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only in CCF or only locally", result.stdout)
+        self.assertEqual(state["creates"], 1)
+        state["robots"].append(remote_robot)
+        record = json.loads(credentials.read_text())
+        record["accessKey"] = "different"
+        credentials.write_text(json.dumps(record))
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("do not match", result.stdout)
+        self.assertEqual(state["creates"], 1)
+        credentials.unlink()
+        unrelated_file = path / "unrelated.txt"
+        unrelated_file.write_text("unchanged")
+        credentials.symlink_to(unrelated_file)
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("storage is not private", result.stdout)
+        self.assertEqual(unrelated_file.read_text(), "unchanged")
+        credentials.unlink()
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only in CCF or only locally", result.stdout)
+        self.assertEqual(state["creates"], 1)
+        state["robots"].clear()
+        env["CCF_ROBOT_SCOPES"] = "not-a-ccf-scope"
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Robot scopes must be", result.stdout)
+        self.assertEqual(state["creates"], 1)
+        env.pop("CCF_ROBOT_SCOPES")
+        state["fail_create"] = True
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(pending.exists())
+        self.assertEqual(state["creates"], 2)
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("creation is pending", result.stdout)
+        self.assertEqual(state["creates"], 2)
 
     def test_dotenv_rejects_duplicate_values(self):
         env_file = Path(self.tmp.name) / "settings.env"

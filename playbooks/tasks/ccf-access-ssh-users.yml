@@ -1,0 +1,29 @@
+---
+- name: Request profile SSH users
+  ansible.builtin.uri:
+    url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/sshusers/list/{{ ccf_access_id }}"
+    method: GET
+    url_username: "{{ ccf_settings.access_key if ccf_settings.access_key | length > 0 else omit }}"
+    url_password: "{{ ccf_settings.secret_key if ccf_settings.access_key | length > 0 else omit }}"
+    force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else {} }}"
+    validate_certs: true
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+    follow_redirects: none
+    status_code: 200
+    timeout: 20
+  register: ccf_ssh_users
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: Require a valid SSH user listing
+  ansible.builtin.assert:
+    that:
+      - ccf_ssh_users.status | default(-1) | int == 200
+      - ccf_ssh_users.json is defined
+      - ccf_ssh_users.json is sequence
+      - ccf_ssh_users.json is not string
+      - ccf_ssh_users.json is not mapping
+      - ccf_ssh_users.json | selectattr('id', 'defined') | selectattr('name', 'defined') | selectattr('sshPublicKey', 'defined') | list | length == ccf_ssh_users.json | length
+    fail_msg: "CCF SSH user listing failed or was invalid (HTTP {{ ccf_ssh_users.status | default(-1) }})."

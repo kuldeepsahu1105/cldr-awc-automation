@@ -1,17 +1,74 @@
 # AWC on CCF automation
 
-Ansible and shell automation for an existing CCF instance. **This is a
-foundation:** the currently available CCF operation lists existing projects;
-it does not yet create a cluster or install AWC. No live CCF or provider has
-been validated.
+Ansible-first automation, with shell entry points, for CCF and AWC. The goal is to support
+bare metal, virtualized infrastructure and cloud providers through CCF APIs
+and SSH, without tying the workflow to a particular provider.
 
-## Get started
+The current starting point is an **existing CCF installation**. A CCF
+installation layer based on CDK is planned for when CDK is available and its
+installation contract can be verified.
 
-### 1. Prerequisites
+> [!IMPORTANT]
+> This is a **foundation, not an end-to-end deployment**. Project and cluster
+> cluster creation, catalog reconciliation, and AWC installation are not implemented.
+> Existing operations have mock API coverage but have not been validated
+> against a live CCF installation or infrastructure provider.
 
-Install Python 3 and Ansible on the controller. You need an existing CCF API
-endpoint, its domain, and either user credentials or an existing robot key
-with permission to list projects.
+[Quick start](#quick-start) · [Configuration](#configuration) ·
+[CCF workflows](#ccf-workflows) · [Command reference](#command-reference) ·
+[Optional CCF installer](#optional-ccf-installer) · [Limitations](#not-implemented)
+
+## Approach
+
+The intended workflows have independent starting points:
+
+1. Deploy and configure data services on an existing AWC.
+2. Deploy and configure AWC on an existing CCF.
+3. Install and configure CCF on an existing CDK cluster.
+4. Install CDK and CCF on existing machines or virtual machines.
+5. Integrate LDAP, OIDC, SSO or Keycloak with an existing CCF and/or AWC.
+
+Ansible is intended to implement these workflows; shell commands provide entry
+points. The CCF API and SSH are common interfaces, while actual infrastructure
+support depends on the capabilities and credentials available in the target
+environment. SSH access alone does not provision infrastructure. These are
+goals, not currently completed workflows; the CDK-based layers depend on CDK
+being available and its integration contract being verified.
+
+Bare metal, KVM, VMware, Nutanix, OpenStack, hyperscalers and sovereign clouds
+are target environments, not a verified support matrix. The future CDK-based
+CCF installation layer is separate from the current existing-CCF workflow.
+
+The administration scope also includes projects, virtual machines, quotas,
+users, groups and permissions; access, standalone, DNS, certificate and
+Kubernetes profiles; and catalogs, OCI repositories, flavors and applications.
+These operations are intended to be repeatable and safe to rerun. Their
+implementation status is limited to the workflows listed below; the rest are
+not yet available.
+
+## What works today
+
+| Workflow | Available interface | Effect |
+|---|---|---|
+| List accessible CCF projects | `./ccf projects` | Read-only |
+| Discover domain and organization | `./ccf context` | Read-only |
+| Reconcile an access profile and SSH user | `./ccf access-profile` | Creates or updates CCF resources |
+| Create or reuse a robot account | `./ccf robot` | May create a CCF robot and local credentials |
+| Create or reuse a project | `./ccf ensure-project` | May create a CCF project; does not create its cluster |
+| Check hosts or an exact project | `bin/cluster` | See [additional checks](#additional-checks) |
+
+`./awc` is reserved for future AWC operations. Resource commands and menu
+actions may change CCF; the project-listing and context commands are read-only.
+
+## Quick start
+
+Run commands from the repository root on the Ansible controller.
+
+### 1. Install prerequisites
+
+You need Python 3, Ansible, network access to an existing CCF API, and a CCF
+account or robot with permissions for the operations you run. The controller
+must trust the CCF TLS certificate.
 
 ```sh
 git clone https://github.com/kuldeepsahu1105/cldr-awc-automation.git
@@ -21,74 +78,162 @@ source .venv/bin/activate
 pip install ansible-core
 ```
 
-### 2. Configure CCF access
+### 2. Configure once
 
 ```sh
 cp config/awc.env.example config/awc.env
 chmod 600 config/awc.env
 ```
 
-Edit `config/awc.env` and set `CCF_API_URL`, `CCF_DOMAIN`, and **one** of
-`CCF_EMAIL`/`CCF_PASSWORD` or `CCF_ACCESS_KEY`/`CCF_SECRET_KEY`. Set
-`CCF_CA_FILE` to a trusted PEM bundle if CCF uses a private CA.
+Edit `config/awc.env` and set `CCF_API_URL`, `CCF_DOMAIN`, and **exactly one**
+complete credential pair: `CCF_EMAIL` and `CCF_PASSWORD`, or
+`CCF_ACCESS_KEY` and `CCF_SECRET_KEY`. Set `CCF_CA_FILE` to a trusted PEM
+bundle if needed. If multiple organizations exist, set `CCF_ORGANIZATION` to
+the exact name for workflows that select an organization.
 
-Matching `CCF_*` environment variables override the file, including empty
-values. You can provide passwords or keys through the environment instead of
-storing them in the file. Keep populated files private and out of version
-control. Values are parsed as literal assignments, not executed or expanded;
-quote values containing spaces or `#`.
+For resource creation, also set `PREFIX` and review the
+[workflow-specific settings](#ccf-workflows). Keep populated config files and
+credentials private; do not commit them.
 
-### 3. List CCF projects
-
-Choose the interactive CCF menu:
-
-```sh
-./ccf
-# or: make menu
-```
-
-Or run the read-only operation directly, including from scripts:
+### 3. Verify access
 
 ```sh
 ./ccf projects
-# or: make projects
+./ccf context
 ```
 
-Both use `config/awc.env` by default. To use another file:
+These commands authenticate, validate TLS and read CCF metadata; they do not
+create resources. Alternatively, run `./ccf` for the interactive menu.
+
+### 4. Run a resource workflow when needed
+
+After reviewing the permissions and settings below, run the desired resource
+workflow. None runs automatically as part of the read-only commands.
+
+## Configuration
+
+| Setting | Purpose |
+|---|---|
+| `CCF_API_URL`, `CCF_DOMAIN` | HTTPS API endpoint and CCF domain |
+| `CCF_EMAIL`, `CCF_PASSWORD` | User login; required to create or reuse a robot |
+| `CCF_ACCESS_KEY`, `CCF_SECRET_KEY` | Existing robot credentials; alternative to user login |
+| `CCF_ORGANIZATION` | Exact organization name when selection would be ambiguous |
+| `CCF_CA_FILE` | Optional trusted PEM bundle for the CCF endpoint |
+| `PREFIX` | Common 4–10 character lowercase resource prefix |
+| `CCF_ACCESS_PROFILE_NAME`, `CCF_SSH_USER` | Optional access-profile and SSH-user names |
+| `CCF_SSH_PUBLIC_KEY` or `CCF_SSH_PUBLIC_KEY_FILE` | Exactly one public key input for the access profile |
+| `CCF_ROBOT_NAME`, `CCF_ROBOT_SCOPES`, `CCF_ROBOT_CREDENTIAL_DIR` | Optional robot name, scopes and private credential directory |
+| `CCF_CLOUD_CREDENTIAL_NAME` | Exact name of an existing CCF cloud credential for project creation |
+| `CCF_PROJECT_NAME` | Optional project name; otherwise derived from `PREFIX` |
+
+`config/awc.env.example` documents the defaults. Matching environment
+variables, including `PREFIX`, override file values, even when empty. Values
+are parsed as literal assignments, **not sourced or shell-expanded**; quote
+values containing spaces or `#` and use full paths rather than `~` in the
+file. You can supply secrets through environment variables instead.
+
+The `./ccf` commands and the CCF workflow playbooks below use
+`config/awc.env` automatically. To use a different file for a session, set
+`AWC_ENV_FILE` in the environment. Direct Ansible invocations also accept
+`CCF_AUTOMATION_ENV_FILE`, which takes precedence. The lower-level
+`bin/cluster` checks and installer use their own configuration as described
+below.
+
+## CCF workflows
+
+### Discover domain and organization
 
 ```sh
-./ccf projects --env /private/path/awc.env
-# or: make projects AWC_ENV_FILE=/private/path/awc.env
-```
-
-The command authenticates to CCF and lists projects through its public API.
-It validates TLS and does not change CCF resources. Run `./ccf --help` or
-`make help` for the available CCF commands. `./awc` is reserved for AWC
-operations; none are implemented yet.
-
-## Ansible playbooks
-
-The existing-CCF playbooks share `playbooks/tasks/ccf-auth.yml` for loading
-`awc.env` and authenticating. `playbooks/ccf-context.yml` also resolves the
-authenticated domain and a single organization. If the domain contains more
-than one organization, set `CCF_ORGANIZATION` to its exact name in `awc.env`
-or the environment; ambiguous or missing matches fail.
-
-Run this read-only playbook using `./ccf context`, `make context`, or directly:
-
-```sh
-export CCF_AUTOMATION_ENV_FILE="$PWD/config/awc.env"
+./ccf context
+# Equivalent direct Ansible invocation:
 ansible-playbook -i inventory/hosts.yml playbooks/ccf-context.yml
 ```
 
-Identity and access operations such as domain and organization changes, SSO
-and LDAP integration, users and groups, profiles and robot creation are not
-implemented yet. They will require separate playbooks and explicit safety checks;
-context discovery does not modify any of them.
+The playbook selects the authenticated domain and one organization. It stops
+on missing or ambiguous matches; set `CCF_ORGANIZATION` if necessary.
 
-A separate AWS CLI-style command-line client for the CCF and AWC REST APIs is a
-future addition. It is not implemented; `./ccf` and `./awc` are the parent
-wrappers, not that API client.
+### Create or update an access profile
+
+Set `PREFIX` (or `CCF_ACCESS_PROFILE_NAME`) and exactly one of
+`CCF_SSH_PUBLIC_KEY` or `CCF_SSH_PUBLIC_KEY_FILE`, then run:
+
+```sh
+./ccf access-profile
+# Equivalent direct Ansible invocation:
+ansible-playbook -i inventory/hosts.yml playbooks/ccf-access-profile.yml
+```
+
+The default profile is `<PREFIX>-awc-node-ssh` and the default user is
+`awcadmin`. The playbook creates a missing profile or reconciles the named
+SSH user in an existing unlocked profile. It rejects ambiguous or locked
+matches, verifies the result, and makes no API writes when already in the
+desired state. It does not modify the default profile unless explicitly
+selected. Ansible check mode is not supported.
+
+### Create or reuse a robot account
+
+Configure CCF **email and password** and run:
+
+```sh
+./ccf robot
+# Equivalent direct Ansible invocation:
+ansible-playbook -i inventory/hosts.yml playbooks/ccf-robot-user.yml
+```
+
+The default name is `<PREFIX>-awc-robot`, or a domain-derived name if
+`PREFIX` is empty. Numeric-leading prefixes use `awc-<PREFIX>-robot`.
+Override the name with `CCF_ROBOT_NAME` if necessary.
+
+> [!WARNING]
+> New robots receive **all available CCF scopes by default**, following the
+> reference workflow. Set `CCF_ROBOT_SCOPES` to a comma-separated list before
+> running the playbook if fewer privileges are appropriate.
+
+One-time keys are saved on the controller in
+`~/.local/share/cldr-awc-automation/credentials/` by default, using a private
+directory and files. `CCF_ROBOT_CREDENTIAL_DIR` can select an absolute path.
+Back up the keys securely. They are not automatically inserted into `awc.env`.
+If remote and local state disagree or creation was interrupted, the playbook
+stops rather than regenerating keys. Inspect the CCF robot, credential file
+and pending marker before resolving the situation manually. Ansible check mode
+is not supported.
+
+### Create or reuse a project
+
+Set `PREFIX` (or both `CCF_PROJECT_NAME` and `CCF_ACCESS_PROFILE_NAME`) and
+set `CCF_CLOUD_CREDENTIAL_NAME` to the exact name reported by CCF. Create the
+access profile first, then run:
+
+```sh
+./ccf ensure-project
+```
+
+The project name defaults to `<PREFIX>-awc` (or `awc-<PREFIX>` for a
+numeric-leading prefix). The playbook selects an existing cloud credential in
+the chosen organization through the CCF API, without assuming its provider.
+It creates the project with monitoring and the selected access profile, or
+reuses an existing project only if its cloud-credential association matches.
+Existing project settings, including the access profile, are not changed or
+verified. This creates a **project only**; flavor binding, nodes, cluster
+deployment and kubeconfig are not implemented. Check mode is not supported.
+
+## Command reference
+
+| Command | Purpose |
+|---|---|
+| `./ccf` or `make menu` | Open the interactive CCF menu |
+| `./ccf projects` or `make projects` | List accessible projects |
+| `./ccf context` or `make context` | Discover the domain and organization |
+| `./ccf access-profile` | Create or reconcile the SSH access profile |
+| `./ccf robot` | Create or reuse a robot and local credentials |
+| `./ccf ensure-project` | Create or reuse a CCF project |
+| `./ccf --help` or `make help` | Show available wrapper commands |
+| `make test` | Run local automated tests |
+
+The reference `ccf-resource-creation.yml`, `awc-install-catalog.yml` and
+`awc-install-helm.yml` workflows inform future work; they are not implemented
+in this repository. Route 53 is also planned as an optional DNS integration,
+independent of where the cluster runs.
 
 ## Additional checks
 
@@ -122,6 +267,12 @@ scaling as unsupported. Check the actual installer release before relying on
 these capabilities.
 
 ## Optional: CCF installer
+
+This is an experimental wrapper around a separately supplied installer, not
+the planned CDK-based installation layer or part of the current existing-CCF
+workflow. Its installer, provider integrations and target environments have
+not been validated here. The future CDK layer will be addressed when CDK is
+available.
 
 Install Ansible, Docker and, for health checks, kubectl. Obtain a verified
 `ccf-install` v2 image, registry access, a license and the installer's
@@ -188,12 +339,13 @@ idempotency and stack compatibility; never mix legacy and CDK work directories.
 ## Not implemented
 
 Prerequisite repository integration, mapping outputs to installer configuration,
-native bare-metal/KVM/VMware/Nutanix provisioning, automatic robot-account
-creation and local credential storage, profile and catalog reconciliation,
-AWC installation, marketplace experiences, recovery, scaling and teardown are
-not implemented. Do not use
-this as an end-to-end deployment until those workflows and the relevant
-provider integrations are implemented and tested. The AWS reference uses
+native bare-metal/KVM/VMware/Nutanix provisioning, CCF cluster creation,
+other profiles, catalog reconciliation, AWC installation,
+marketplace experiences, recovery, scaling and teardown are not implemented.
+The access-profile and robot-account playbooks described above are available,
+but do not constitute an end-to-end deployment. Do not use this as one until
+the required workflows and provider integrations are implemented and tested.
+The AWS reference uses
 [terraform-cldr-csk-prereqs-aws-deployer](https://github.com/kuldeepsahu1105/terraform-cldr-csk-prereqs-aws-deployer);
 the reference does not establish equivalent Azure or GCP contracts.
 

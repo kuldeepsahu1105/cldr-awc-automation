@@ -1,0 +1,206 @@
+---
+- name: Reconcile one CCF access profile and SSH user
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Reject Ansible check mode for this API operation
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for access-profile reconciliation.
+
+    - name: Load CCF authentication
+      ansible.builtin.import_tasks: tasks/ccf-auth.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-identity.yml
+
+    - name: Resolve the access-profile name
+      ansible.builtin.set_fact:
+        ccf_profile_name: "{{ ccf_settings.access_profile if ccf_settings.access_profile | length > 0 else (ccf_settings.prefix ~ '-awc-node-ssh' if ccf_settings.prefix | length > 0 else '') }}"
+      no_log: true
+
+    - name: Validate access-profile configuration
+      ansible.builtin.assert:
+        that:
+          - ccf_settings.prefix | length == 0 or ccf_settings.prefix is match('^[a-z0-9][a-z0-9-]{2,8}[a-z0-9]$')
+          - ccf_profile_name | length >= 3
+          - ccf_profile_name | length <= 30
+          - ccf_settings.ssh_user is match('^[a-z_][a-z0-9_-]*[$]?$')
+          - ccf_settings.ssh_user | length >= 3
+          - ccf_settings.ssh_user | length <= 30
+          - ccf_settings.ssh_user | lower not in ['root', 'ubuntu']
+          - (ccf_settings.ssh_public_key | length > 0) != (ccf_settings.ssh_public_key_file | length > 0)
+        fail_msg: Set a valid 4-10 character lowercase PREFIX or CCF_ACCESS_PROFILE_NAME, CCF_SSH_USER and exactly one SSH public key or public-key file.
+
+    - name: Check SSH public-key file
+      ansible.builtin.stat:
+        path: "{{ ccf_settings.ssh_public_key_file }}"
+        follow: true
+      register: ccf_ssh_key_file
+      when: ccf_settings.ssh_public_key_file | length > 0
+
+    - name: Require a readable SSH public-key file
+      ansible.builtin.assert:
+        that:
+          - ccf_ssh_key_file.stat.exists
+          - ccf_ssh_key_file.stat.isreg | default(false)
+          - ccf_ssh_key_file.stat.readable | default(false)
+        fail_msg: CCF_SSH_PUBLIC_KEY_FILE must refer to a readable public-key file.
+      when: ccf_settings.ssh_public_key_file | length > 0
+
+    - name: Resolve SSH public key
+      ansible.builtin.set_fact:
+        ccf_ssh_key: "{{ (lookup('ansible.builtin.file', ccf_settings.ssh_public_key_file) if ccf_settings.ssh_public_key_file | length > 0 else ccf_settings.ssh_public_key) | trim }}"
+      no_log: true
+
+    - name: Require a single SSH public key
+      ansible.builtin.assert:
+        that:
+          - ccf_ssh_key is match('^(ssh-[A-Za-z0-9@._+-]+|ecdsa-[A-Za-z0-9@._+-]+|sk-[A-Za-z0-9@._+-]+) [A-Za-z0-9+/=]+( [^\\r\\n]*)?$')
+        fail_msg: CCF SSH key must be a single public key, not private key material.
+
+    - name: Initialize access-profile listing
+      ansible.builtin.set_fact:
+        ccf_access_profiles: []
+        ccf_access_offset: 0
+        ccf_access_total: -1
+        ccf_access_page_count: 0
+        ccf_access_done: false
+      no_log: true
+
+    - name: Read access profiles from the CCF API
+      ansible.builtin.include_tasks: tasks/ccf-access-profile-list.yml
+
+    - name: Verify the complete listing
+      ansible.builtin.assert:
+        that:
+          - ccf_access_done
+          - ccf_access_profiles | length == ccf_access_total | int
+          - ccf_access_profiles | map(attribute='id') | unique | list | length == ccf_access_profiles | length
+        fail_msg: CCF returned an incomplete or inconsistent access-profile listing.
+
+    - name: Select the exact profile in the chosen organization
+      ansible.builtin.set_fact:
+        ccf_access_matches: "{{ ccf_access_profiles | selectattr('organizationId', 'equalto', ccf_organization_id | int) | selectattr('name', 'equalto', ccf_profile_name) | list }}"
+      no_log: true
+
+    - name: Reject ambiguous profiles
+      ansible.builtin.assert:
+        that: [ccf_access_matches | length <= 1]
+        fail_msg: Multiple matching access profiles exist; resolve the ambiguity before continuing.
+
+    - name: Require an unlocked existing profile
+      ansible.builtin.assert:
+        that:
+          - ccf_access_matches[0].isLocked is sameas false
+        fail_msg: The matching access profile is locked or its lock status is unavailable.
+      when: ccf_access_matches | length == 1
+
+    - name: Create the access profile with its SSH user
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/accessprofiles/create"
+        method: POST
+        url_username: "{{ ccf_settings.access_key if ccf_settings.access_key | length > 0 else omit }}"
+        url_password: "{{ ccf_settings.secret_key if ccf_settings.access_key | length > 0 else omit }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else {} }}"
+        body_format: json
+        body:
+          name: "{{ ccf_profile_name }}"
+          organizationId: "{{ ccf_organization_id | int }}"
+          sshUsers:
+            - name: "{{ ccf_settings.ssh_user }}"
+              sshPublicKey: "{{ ccf_ssh_key }}"
+        validate_certs: true
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        follow_redirects: none
+        status_code: 200
+        timeout: 20
+      register: ccf_access_create
+      failed_when: false
+      changed_when: ccf_access_create.status | default(-1) | int == 200
+      no_log: true
+      when: ccf_access_matches | length == 0
+
+    - name: Require successful profile creation
+      ansible.builtin.assert:
+        that:
+          - ccf_access_create.status | default(-1) | int == 200
+          - ccf_access_create.json.isError | default(true) is sameas false
+          - ccf_access_create.json.id | default(0, true) | int > 0
+        fail_msg: "Access-profile creation failed or returned an invalid response (HTTP {{ ccf_access_create.status | default(-1) }}). The request may have been applied; check CCF before retrying."
+      when: ccf_access_matches | length == 0
+
+    - name: Resolve access profile ID
+      ansible.builtin.set_fact:
+        ccf_access_id: "{{ ccf_access_create.json.id | int if ccf_access_matches | length == 0 else ccf_access_matches[0].id | int }}"
+      no_log: true
+
+    - name: Require a valid access profile ID
+      ansible.builtin.assert:
+        that: [ccf_access_id | int > 0]
+        fail_msg: CCF returned an invalid access-profile ID.
+
+    - name: Read profile SSH users
+      ansible.builtin.include_tasks: tasks/ccf-access-ssh-users.yml
+
+    - name: Find the requested SSH user
+      ansible.builtin.set_fact:
+        ccf_ssh_matches: "{{ ccf_ssh_users.json | selectattr('name', 'equalto', ccf_settings.ssh_user) | list }}"
+      no_log: true
+
+    - name: Reject ambiguous SSH users
+      ansible.builtin.assert:
+        that: [ccf_ssh_matches | length <= 1]
+        fail_msg: Multiple matching SSH users exist on the profile; resolve the ambiguity before continuing.
+
+    - name: Require a valid existing SSH user
+      ansible.builtin.assert:
+        that:
+          - ccf_ssh_matches[0].id | int > 0
+          - ccf_ssh_matches[0].sshPublicKey is string
+        fail_msg: CCF returned an invalid SSH user.
+      when: ccf_ssh_matches | length == 1
+
+    - name: Create or update SSH user when needed
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/sshusers/{{ 'create' if ccf_ssh_matches | length == 0 else 'edit' }}"
+        method: POST
+        url_username: "{{ ccf_settings.access_key if ccf_settings.access_key | length > 0 else omit }}"
+        url_password: "{{ ccf_settings.secret_key if ccf_settings.access_key | length > 0 else omit }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else {} }}"
+        body_format: json
+        body: "{{ {'name': ccf_settings.ssh_user, 'sshPublicKey': ccf_ssh_key, 'accessProfileId': ccf_access_id | int} | combine({'id': ccf_ssh_matches[0].id | int} if ccf_ssh_matches | length == 1 else {}) }}"
+        validate_certs: true
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        follow_redirects: none
+        status_code: 200
+        timeout: 20
+      register: ccf_ssh_write
+      failed_when: false
+      changed_when: ccf_ssh_write.status | default(-1) | int == 200
+      no_log: true
+      when: ccf_ssh_matches | length == 0 or (ccf_ssh_matches[0].sshPublicKey | default('') | trim != ccf_ssh_key)
+
+    - name: Require successful SSH user update
+      ansible.builtin.assert:
+        that:
+          - ccf_ssh_write.status | default(-1) | int == 200
+          - ccf_ssh_write.json.isError | default(false) is sameas false
+        fail_msg: "SSH user update failed (HTTP {{ ccf_ssh_write.status | default(-1) }}). The request may have been applied; check CCF before retrying."
+      when: not ccf_ssh_write.skipped | default(false)
+
+    - name: Verify profile SSH users after reconciliation
+      ansible.builtin.include_tasks: tasks/ccf-access-ssh-users.yml
+
+    - name: Require the desired SSH user and key
+      ansible.builtin.assert:
+        that:
+          - ccf_ssh_users.json | selectattr('name', 'equalto', ccf_settings.ssh_user) | selectattr('sshPublicKey', 'equalto', ccf_ssh_key) | list | length == 1
+          - ccf_ssh_users.json | selectattr('name', 'equalto', ccf_settings.ssh_user) | list | length == 1
+        fail_msg: CCF did not return the desired SSH user and public key after reconciliation.
+
+    - name: Show reconciled access profile
+      ansible.builtin.debug:
+        msg: "Access profile {{ ccf_profile_name }} (ID {{ ccf_access_id }}) is configured in organization {{ ccf_organization_name }}."

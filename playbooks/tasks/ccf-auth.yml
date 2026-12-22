@@ -1,7 +1,10 @@
 ---
 - name: Read environment file without executing it
   ansible.builtin.command:
-    argv: [python3, "{{ playbook_dir }}/../scripts/read-env.py", "{{ lookup('env', 'CCF_AUTOMATION_ENV_FILE') }}"]
+    argv:
+      - python3
+      - "{{ playbook_dir }}/../scripts/read-env.py"
+      - "{{ lookup('env', 'CCF_AUTOMATION_ENV_FILE', default=lookup('env', 'AWC_ENV_FILE', default=playbook_dir ~ '/../config/awc.env')) }}"
   register: file_result
   changed_when: false
   failed_when: false
@@ -21,12 +24,22 @@
     resolved:
       api_url: "{{ lookup('env', 'CCF_API_URL', default=source.CCF_API_URL | default('')) }}"
       domain: "{{ lookup('env', 'CCF_DOMAIN', default=source.CCF_DOMAIN | default('')) }}"
+      prefix: "{{ lookup('env', 'PREFIX', default=source.PREFIX | default('')) }}"
       organization: "{{ lookup('env', 'CCF_ORGANIZATION', default=source.CCF_ORGANIZATION | default('')) }}"
       email: "{{ lookup('env', 'CCF_EMAIL', default=source.CCF_EMAIL | default('')) }}"
       password: "{{ lookup('env', 'CCF_PASSWORD', default=source.CCF_PASSWORD | default('')) }}"
       access_key: "{{ lookup('env', 'CCF_ACCESS_KEY', default=source.CCF_ACCESS_KEY | default('')) }}"
       secret_key: "{{ lookup('env', 'CCF_SECRET_KEY', default=source.CCF_SECRET_KEY | default('')) }}"
       ca_file: "{{ lookup('env', 'CCF_CA_FILE', default=source.CCF_CA_FILE | default('')) }}"
+      access_profile: "{{ lookup('env', 'CCF_ACCESS_PROFILE_NAME', default=source.CCF_ACCESS_PROFILE_NAME | default('')) }}"
+      ssh_user: "{{ lookup('env', 'CCF_SSH_USER', default=source.CCF_SSH_USER | default('awcadmin')) }}"
+      ssh_public_key: "{{ lookup('env', 'CCF_SSH_PUBLIC_KEY', default=source.CCF_SSH_PUBLIC_KEY | default('')) }}"
+      ssh_public_key_file: "{{ lookup('env', 'CCF_SSH_PUBLIC_KEY_FILE', default=source.CCF_SSH_PUBLIC_KEY_FILE | default('')) }}"
+      robot_name: "{{ lookup('env', 'CCF_ROBOT_NAME', default=source.CCF_ROBOT_NAME | default('')) }}"
+      robot_scopes: "{{ lookup('env', 'CCF_ROBOT_SCOPES', default=source.CCF_ROBOT_SCOPES | default('all', true)) }}"
+      robot_dir: "{{ lookup('env', 'CCF_ROBOT_CREDENTIAL_DIR', default=source.CCF_ROBOT_CREDENTIAL_DIR | default(lookup('env', 'HOME') ~ '/.local/share/cldr-awc-automation/credentials', true)) }}"
+      project_name: "{{ lookup('env', 'CCF_PROJECT_NAME', default=source.CCF_PROJECT_NAME | default('')) }}"
+      cloud_credential_name: "{{ lookup('env', 'CCF_CLOUD_CREDENTIAL_NAME', default=source.CCF_CLOUD_CREDENTIAL_NAME | default('')) }}"
   no_log: true
 
 - name: Check CCF settings
