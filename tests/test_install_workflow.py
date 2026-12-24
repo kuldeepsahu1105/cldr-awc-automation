@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -54,6 +55,21 @@ sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 
     def capture(self):
         return json.loads((self.path / "capture.json").read_text())
+
+    def test_ccc_credential_settings_reach_existing_ccf_stage(self):
+        path = self.config("ccc.env", """PREFIX=team
+CCF_CLOUD_CREDENTIAL_NAME=team-ccc
+AWC_CLOUD_CREDENTIAL_ACTION=ensure
+CCF_CLOUD_PROVIDER=ccc
+JSON_CCF_CLOUD_PROVIDER_CONFIG='{"cloudCoreUser":"user","cloudCorePassword":"secret","cloudCoreUrl":"https://ccc.example.test","cloudCorePublicNetwork":"public","cloudCoreRegion":"region","cloudCoreProject":"project","cloudCoreDomain":"domain"}'
+""")
+        result = self.call("configure-ccf-prerequisites-for-awc", path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("secret", result.stdout + result.stderr)
+        variables = self.capture()["vars"]
+        self.assertEqual(variables["awc_cloud_credential_action"], "ensure")
+        self.assertEqual(variables["ccf_cloud_provider"], "ccc")
+        self.assertEqual(variables["ccf_cloud_provider_config"]["cloudCoreRegion"], "region")
 
     def test_yaml_stages_share_one_private_input_and_force_lookup_for_app(self):
         path = self.config("handoff.yml", """environment:
@@ -151,6 +167,24 @@ JSON_AWC_STORAGE_SERVICE='{"name":"storage","secret_key":"private-secret"}'
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("name must start with team-", result.stderr)
 
+    def test_maui_uses_same_private_input_and_hub_kubeconfig(self):
+        path = self.config("awc.env.coepse", """PREFIX=coepse
+AWC_API_URL=https://console.example.test
+AWC_TOKEN=private-token
+AWC_NLX_BUCKET=shared-bucket
+CCF_CLUSTER_WORKER_FLAVOR=provider-worker
+""")
+        result = self.call("install-maui", path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.capture()
+        self.assertTrue(record["args"][2].endswith("install-awc-maui.yml"))
+        self.assertEqual(record["vars"]["awc_nlx_bucket"], "shared-bucket")
+        self.assertEqual(record["vars"]["ccf_cluster_worker_flavor"], "provider-worker")
+        self.assertEqual(record["vars"]["awc_workload_identity_kubeconfig_path"],
+                         str(self.path.resolve() / ".artifacts/coepse/kubeconfigs/awc.yaml"))
+        self.assertIn("AWC_TOKEN=private-token", record["env"])
+        self.assertNotIn("private-token", result.stdout + result.stderr)
+
     def test_failure_is_propagated_and_make_uses_the_same_input(self):
         path = self.config("single.env", "PREFIX=team\nCCF_DOMAIN=team\n")
         self.env["FAKE_EXIT"] = "17"
@@ -165,6 +199,42 @@ JSON_AWC_STORAGE_SERVICE='{"name":"storage","secret_key":"private-secret"}'
         record = self.capture()
         self.assertEqual(record["vars"]["awc_provision_stage"], "install")
         self.assertFalse(Path(record["vars_path"]).exists())
+
+    def test_make_install_uses_config_input_and_creates_artifacts(self):
+        shutil.copy2(ROOT / "awc", self.path / "awc")
+        (self.path / "scripts").mkdir()
+        (self.path / "scripts/install-awc.py").symlink_to(ROOT / "scripts/install-awc.py")
+        (self.path / "config").mkdir()
+        config = self.config("config/awc.env", "PREFIX=coepse\nCCF_DOMAIN=example\n")
+        self.assertFalse((self.path / ".artifacts").exists())
+        result = subprocess.run(
+            ["make", "-f", str(ROOT / "Makefile"), "install"],
+            cwd=self.path, env=self.env, text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(config.read_text(), "PREFIX=coepse\nCCF_DOMAIN=example\n")
+        self.assertEqual(self.capture()["vars"]["ccf_cluster_kubeconfig_path"],
+                         str(self.path.resolve() / ".artifacts/coepse/kubeconfigs/awc.yaml"))
+        self.assertEqual((self.path / ".artifacts/coepse/secrets").stat().st_mode & 0o777, 0o700)
+
+    def test_prefix_specific_dotenv_file_is_used_and_ignored_by_git(self):
+        shutil.copy2(ROOT / "awc", self.path / "awc")
+        (self.path / "scripts").mkdir()
+        (self.path / "scripts/install-awc.py").symlink_to(ROOT / "scripts/install-awc.py")
+        (self.path / "config").mkdir()
+        path = self.config("config/awc.env.coepse", "PREFIX=coepse\nCCF_DOMAIN=example\n")
+        self.env["AWC_ENV_FILE"] = str(path)
+        result = subprocess.run(
+            ["make", "-f", str(ROOT / "Makefile"), "install"],
+            cwd=self.path, env=self.env, text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PREFIX=coepse", self.capture()["env"])
+        ignored = subprocess.run(
+            ["git", "check-ignore", "-q", "config/awc.env.coepse"],
+            cwd=ROOT, text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(ignored.returncode, 0, ignored.stderr)
 
     def test_existing_installation_can_select_legacy_release(self):
         path = self.config("legacy.yml", """environment:

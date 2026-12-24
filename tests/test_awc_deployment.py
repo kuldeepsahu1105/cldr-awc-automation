@@ -244,6 +244,57 @@ class AwcDeploymentTest(unittest.TestCase):
                 self.assertEqual(len(state["writes"]), 1)
                 self.assertEqual(state["preflights"], 1)
 
+                inline = module_playbook.read_text().replace(
+                    f"        deployment_file: {deployment_file}\n",
+                    "        deployment:\n"
+                    "          name: integration-cdf\n"
+                    "          blueprint_version_id: 10\n"
+                    "          deploy_target: existing_cluster\n"
+                    "          target_cluster_id: cluster-001\n"
+                    "        expected_blueprint_name: cdf\n",
+                )
+                module_playbook.write_text(inline)
+                inline_reuse = run(*module_command)
+                self.assertEqual(inline_reuse.returncode, 0, inline_reuse.stdout + inline_reuse.stderr)
+                self.assertEqual(len(state["writes"]), 1)
+                module_playbook.write_text(inline.replace("expected_blueprint_name: cdf",
+                                                          "expected_blueprint_name: other"))
+                mismatch = run(*module_command)
+                self.assertNotEqual(mismatch.returncode, 0)
+                self.assertIn("different blueprint", mismatch.stdout)
+                self.assertEqual(len(state["writes"]), 1)
+                module_playbook.write_text(inline.replace(
+                    "        expected_blueprint_name: cdf\n",
+                    "        expected_blueprint_name: cdf\n        expected_deployment_id: 17\n",
+                ))
+                wrong_id = run(*module_command)
+                self.assertNotEqual(wrong_id.returncode, 0)
+                self.assertIn("platform registry ID", wrong_id.stdout)
+                self.assertEqual(len(state["writes"]), 1)
+                module_playbook.write_text(inline.replace(
+                    "        expected_blueprint_name: cdf\n",
+                    "        expected_blueprint_name: cdf\n        expected_deployment_id: 18\n",
+                ))
+                right_id = run(*module_command)
+                self.assertEqual(right_id.returncode, 0, right_id.stdout + right_id.stderr)
+                self.assertEqual(len(state["writes"]), 1)
+                module_playbook.write_text(inline.replace(
+                    "        deployment:\n",
+                    f"        deployment_file: {deployment_file}\n        deployment:\n",
+                ))
+                conflict = run(*module_command)
+                self.assertNotEqual(conflict.returncode, 0)
+                self.assertIn("not both", conflict.stdout)
+                module_playbook.write_text(inline.replace(
+                    "        deployment:\n"
+                    "          name: integration-cdf\n"
+                    "          blueprint_version_id: 10\n"
+                    "          deploy_target: existing_cluster\n"
+                    "          target_cluster_id: cluster-001\n"
+                    "        expected_blueprint_name: cdf\n",
+                    f"        deployment_file: {deployment_file}\n",
+                ))
+
                 check_request = dict(desired, name="check-cdf")
                 deployment_file.write_text(json.dumps(check_request))
                 check_mode = run(*module_command, "--check")

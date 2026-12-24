@@ -1,0 +1,21 @@
+---
+# Third-party VM providers expose site-specific VM sizes or flavor names.
+# These are illustrative names, not built-in provider flavors: register them
+# or replace them with names available to your CCF credential and project.
+# Example targets: master/worker 8 vCPU, 16 GiB RAM; bastion 2 vCPU, 2 GiB.
+ccf_cluster_master_flavor: awc-master
+ccf_cluster_master_count: 1
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_flavor: awc-worker
+ccf_cluster_worker_count: 3
+ccf_cluster_worker_disk_gib: 100
+ccf_cluster_bastion_flavor: awc-bastion
+ccf_cluster_bastion_disk_gib: 30
+
+# Register these illustrative names or replace them with existing VM sizes.
+# Workspaces targets 8 vCPU/32 GiB masters and 16 vCPU/64 GiB workers;
+# Maui targets 8 vCPU/16 GiB masters and 16 vCPU/32 GiB workers.
+awc_nlx_workspaces_master_flavor: workspaces-master
+awc_nlx_workspaces_worker_flavor: workspaces-worker
+awc_nlx_maui_master_flavor: maui-master
+awc_nlx_maui_worker_flavor: maui-worker

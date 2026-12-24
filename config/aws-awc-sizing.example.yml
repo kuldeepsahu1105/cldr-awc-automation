@@ -12,6 +12,13 @@ ccf_cluster_worker_disk_gib: 100
 ccf_cluster_bastion_flavor: t3a.small
 ccf_cluster_bastion_disk_gib: 30
 
+# E2E reference starting points for separate Workspaces and Maui clusters.
+# Verify each live blueprint's required node groups and minima before use.
+awc_nlx_workspaces_master_flavor: m7i.2xlarge
+awc_nlx_workspaces_worker_flavor: m7i.4xlarge
+awc_nlx_maui_master_flavor: c7i-flex.2xlarge
+awc_nlx_maui_worker_flavor: c7i-flex.4xlarge
+
 # The E2E profile uses v1.36.2 for this project. Select a version registered
 # and supported by your CCF; do not assume it is available:
 # ccf_project_kubernetes_version: "v1.36.2"

@@ -20,11 +20,11 @@ entries for the same identity, replacing only supplied names. Separate targets
 cannot overwrite one another. Keep backups private.
 
 To add URLs, SSH paths, or references to existing credential files for any
-environment, copy `config/deployment-manifest.example.yml` into the git-ignored
-`.artifacts/coepse/` directory, update the exact origin, scope, environment and known values, then:
+environment, copy `config/deployment-manifest.example.yml` to
+`config/manifest-vars.local.yml`, update the exact origin, scope, environment and known values, then:
 
 ```sh
-ansible-playbook -i localhost, playbooks/record-deployment-manifest.yml -e @"$PWD/.artifacts/coepse/manifest-vars.yml"
+ansible-playbook -i localhost, playbooks/record-deployment-manifest.yml -e @"$PWD/config/manifest-vars.local.yml"
 ```
 
 Use the same identity as the existing manifest to merge updates. Paths are

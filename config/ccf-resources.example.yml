@@ -7,7 +7,7 @@ ccf_certificate_acme_email: ops@example.test
 ccf_certificate_acme_server: production # set staging only with staging CA roots
 ccf_certificate_trust_bundle:
   - name: approved-issuer-roots
-    pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/approved-ca-bundle.pem') }}"
+    pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/config/secrets/approved-ca-bundle.pem') }}"
 # Supply a reviewed bundle for the chosen issuer and environment.
 # If using another issuer, adjust or remove the ACME settings and bundle.
 # See docs/ccf-resource-provisioning.md.

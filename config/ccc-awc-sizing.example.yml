@@ -1,0 +1,36 @@
+---
+# CCC uses site-specific OpenStack flavor names. These are illustrative
+# names, not built-in CCC flavors: register them or replace them with names
+# already available to your CCF cloud credential and project.
+# For an existing CCF, copy the flavor values below into your private YAML input.
+# To create a CloudCore credential instead of reusing one, also set
+# awc_cloud_credential_action: ensure and ccf_cloud_provider: ccc there, and
+# provide this mapping with your site's actual values in that private input:
+# ccf_cloud_provider_config:
+#   cloudCoreUser: replace-in-private-input
+#   cloudCorePassword: replace-in-private-input
+#   cloudCoreUrl: https://cloudcore.example.test
+#   cloudCorePublicNetwork: replace-with-network
+#   cloudCoreRegion: replace-with-region
+#   cloudCoreProject: replace-with-project
+#   cloudCoreDomain: replace-with-domain
+# Use a PREFIX-prefixed CCF_CLOUD_CREDENTIAL_NAME when creating a credential.
+# DNS, certificates and registered storage are selected independently of CCC.
+# This config does not provision CCC or install CCF.
+# Example targets: master/worker 8 vCPU, 16 GiB RAM; bastion 2 vCPU, 2 GiB.
+ccf_cluster_master_flavor: awc-master
+ccf_cluster_master_count: 1
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_flavor: awc-worker
+ccf_cluster_worker_count: 3
+ccf_cluster_worker_disk_gib: 100
+ccf_cluster_bastion_flavor: awc-bastion
+ccf_cluster_bastion_disk_gib: 30
+
+# Register these illustrative names or replace them with existing CCC flavors.
+# Workspaces targets 8 vCPU/32 GiB masters and 16 vCPU/64 GiB workers;
+# Maui targets 8 vCPU/16 GiB masters and 16 vCPU/32 GiB workers.
+awc_nlx_workspaces_master_flavor: workspaces-master
+awc_nlx_workspaces_worker_flavor: workspaces-worker
+awc_nlx_maui_master_flavor: maui-master
+awc_nlx_maui_worker_flavor: maui-worker

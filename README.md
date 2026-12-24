@@ -13,29 +13,65 @@ Install Python 3 and Ansible on a controller with access to the target APIs:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install ansible-core
-cp config/awc.env.example config/awc.env
-chmod 600 config/awc.env
 ```
 
-Edit `config/awc.env` for the individual CCF commands below. Set `AWC_ENV_FILE`
-to select another file. Install Helm, Ansible collections, and Python
-dependencies required by the workflow you choose.
+Install Helm, Ansible collections, and Python dependencies required by the
+workflow you choose.
+
+### Local operations interface
+
+Run `./awc menu` for the terminal menu or `./awc ui` for the local browser
+interface. Use `./awc ui --no-browser --port 8765` to print the local URL
+without opening a browser. Both interfaces offer the listed CCF and AWC
+operations; other CLI options and direct playbooks remain available separately.
+Choose an operation and provide the required private configuration file.
+
+The browser server listens only on `127.0.0.1`. Its URL contains a session
+token: treat it as private, as well as command output. Output is held in memory
+and limited in size. The interface permits one command at a time and requires
+confirmation for changes; it is not a remote, multi-user service. Closing the
+browser does not stop the server. If the server stops during an operation,
+inspect the target and any remaining process before retrying: the operation
+may still be running or may have completed.
 
 ## 2. Install AWC on an existing CCF
 
-Use **one** private input file, in either YAML or dotenv format:
+Use **one** private input file. For example, use a prefix-specific dotenv file:
 
 ```sh
 umask 077
-mkdir -p .artifacts/coepse/secrets
-cp config/install.example.yml .artifacts/coepse/install.yml
-# Alternative: cp config/install.env.example .artifacts/coepse/install.env
-chmod 600 .artifacts/coepse/install.yml
-# Edit the file: CCF credentials, existing cloud and DNS credentials,
-# certificate profile, cluster flavors, kubeconfig path and AWC settings.
-# Put the approved CA bundle at .artifacts/coepse/secrets/approved-ca-bundle.pem.
-make install AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"
+test -e config/awc.env.coepse || cp config/install.env.example config/awc.env.coepse
+chmod 600 config/awc.env.coepse
+# Edit config/awc.env.coepse, including PREFIX and the approved CA bundle path.
+export AWC_ENV_FILE="$PWD/config/awc.env.coepse"
+make install
 ```
+
+Use the corresponding prefix in each filename and in `PREFIX`. The default
+without `AWC_ENV_FILE` remains `config/awc.env`; retain an existing file and add
+the installation settings from `config/install.env.example`. Alternatively, copy
+`config/install.example.yml` to `config/install.local.yml`, make it private,
+and run `make install AWC_ENV_FILE="$PWD/config/install.local.yml"`.
+Input files can also be stored elsewhere; they are not generated artifacts.
+
+Choose the cluster provider's sizing example:
+[AWS](config/aws-awc-sizing.example.yml), [GCP](config/gcp-awc-sizing.example.yml),
+[Azure](config/azure-awc-sizing.example.yml), [CCC](config/ccc-awc-sizing.example.yml),
+or [third-party VM provider](config/vmp-awc-sizing.example.yml). Copy its
+flavor values into the private input file, and review availability, quota,
+cost and workload sizing. CCC and VM-provider flavor names are illustrative:
+use flavors registered in your own environment. These are AWC project-cluster
+examples, not sizing guarantees for MAUI or other data-service clusters.
+The GCP bastion example uses shared CPU. Azure's example has 4 GiB RAM because
+a 2 vCPU/2 GiB option has not been verified there. Examples are not a claim of
+lowest price; prices and availability vary by region and purchasing model.
+
+For CCC, use an existing CCF with a registered CloudCore credential, or create
+the credential with the protected settings shown in the
+[CCC example](config/ccc-awc-sizing.example.yml). This supports subsequent
+CCF project, AWC and data-service stages; it does **not** create CCC or install
+CCF. CCF installer apply remains blocked until its effective ingress controls
+can be verified. See the [installer limitations](docs/ccf-prerequisite-chain.md#optional-chain-limitation).
 
 `awc_deployment_method` in YAML, or `AWC_DEPLOYMENT_METHOD` in dotenv, selects
 `catalog` or `helm`. The example defaults to catalog; Helm needs the additional
@@ -43,8 +79,9 @@ settings in [`config/awc-helm.example.yml`](config/awc-helm.example.yml).
 DNS and certificate providers are independent of the cluster's infrastructure
 provider. Managed resource names use `PREFIX-`; existing cloud and DNS
 credentials can be referenced by their existing names. The AWC cluster gets its
-own CCF project. Its kubeconfig and secrets default to private directories under
-`.artifacts/<PREFIX>/` in the current directory; the directory is git-ignored.
+own CCF project. The automation creates private directories under
+`.artifacts/<PREFIX>/` in the current directory for kubeconfigs and generated
+secrets; the directory is git-ignored.
 Explicit kubeconfig paths need an existing parent directory.
 
 To use the home directory instead, set `AWC_ARTIFACTS_BASE: "$HOME"` in the
@@ -52,31 +89,62 @@ YAML `environment` section, or `AWC_ARTIFACTS_BASE="$HOME"` in dotenv. Files
 then default under `$HOME/.artifacts/<PREFIX>/`. Changing the base does not
 move existing credentials or kubeconfigs.
 
-Alternatively, run the two stages using the **same file**:
+The operations below use the **same input file**. `make install` combines the
+first three operations; the separate prerequisites operation is optional.
 
-```sh
-./awc deploy-ccf-cluster --config "$PWD/.artifacts/coepse/install.yml"
-./awc install-awc-app --config "$PWD/.artifacts/coepse/install.yml"
-```
+| Operation | What it handles |
+|---|---|
+| `make configure-ccf-prerequisites-for-awc` | Create or reuse the robot and SSH access profile; look up or configure DNS and certificate profiles. An existing cloud credential is reused by default. |
+| `make deploy-ccf-cluster` | Reconcile those prerequisites, then create or reuse the AWC CCF project and cluster. |
+| `make install-awc-app` | Install on the existing project and cluster. Catalog installs also create or reuse the CCF chart repository, catalog and catalog application; Helm installs do not use them. |
+| `make deploy-data-service` | Verify AWC workload identity and the existing IdP; verify or explicitly connect Vault, register or resume platform storage, deploy the service, reconcile roles and collect workload kubeconfigs. |
+| `make install-maui` | On an existing AWC with IdP, Vault and registered storage, deploy Workspaces then Maui; optionally route an existing AI Gateway backend. |
 
-The first command creates or reuses the CCF profiles, project and cluster.
-The second looks up the existing DNS and certificate profiles, verifies the
-project and its profile associations, obtains its kubeconfig, then installs
-the application. Domain-admin authentication can also bootstrap or reuse a
-robot. To configure only CCF credentials and profiles beforehand, run
-`./awc configure-ccf-prerequisites-for-awc --config "$PWD/.artifacts/coepse/install.yml"`.
-`make deploy-ccf-cluster` and `make install-awc-app` accept the same
-`AWC_ENV_FILE` override.
+The app-only operation looks up the existing DNS and certificate profiles,
+verifies the project and its profile associations, and obtains its kubeconfig.
+The robot can be bootstrapped with domain-admin credentials or supplied as
+existing credentials. The CCF cloud credential can also be created when
+explicitly configured. These commands accept an `AWC_ENV_FILE` override.
 
 For an existing AWC, add the data-service settings shown in
-[`config/install.example.yml`](config/install.example.yml), then run
-`./awc deploy-data-service --config "$PWD/.artifacts/coepse/install.yml"` separately. AWC
+[`config/awc-data-service-integrations.example.yml`](config/awc-data-service-integrations.example.yml)
+to the input file before running `make deploy-data-service`. Supply an existing
+AWC token or client credentials, storage settings and a deployment request.
+The IdP must already be configured. Vault must already be connected with its
+verification canary, or explicitly selected for connection with
+`awc_vault_manage`; this does not install Vault. AWC
 creates the data-service project as part of its blueprint deployment; this
 command does not pre-create that project. After deployment, it collects all
 registered workload-cluster kubeconfigs from the AWC hub into private,
 hub-scoped directories. Collection requires `kubectl` and access to
 RemoteClusters and their Secrets. If collection fails, the deployment may
 already exist: inspect AWC and retry collection after resolving the error.
+
+For `make install-maui`, set `AWC_NLX_BUCKET` to an existing registered AWC app
+bucket and choose provider flavors in the same private input. The workflow
+checks the existing IdP, Vault and workload-identity features. It discovers the
+live platform blueprints and deploys Workspaces before Maui. Review the
+blueprint's actual sizing and storage requirements; this new workflow has not
+been validated against a live deployment and does not reconcile application
+roles or collect workload kubeconfigs.
+
+To configure an optional Bedrock route, first register its backend in CAII with
+the desired regional runtime URL, model and bearer token. Set
+`AWC_MAUI_GATEWAY_ENABLED=true`, `AWC_MAUI_GATEWAY_BACKEND_ID` and
+`AWC_MAUI_GATEWAY_UPSTREAM_MODEL` from that backend. Optionally set
+`AWC_MAUI_GATEWAY_REGION` or `AWC_MAUI_GATEWAY_PROVIDER_URL` to verify its
+runtime URL; use the backend's actual region, not necessarily the example
+region. The workflow verifies the
+existing backend and creates or reuses the endpoint and route. Backend creation
+and credential rotation are not automated. An uncertain gateway write stops
+retries until the resources and private journal are inspected. Endpoint creation
+does not prove inference works: test it, then enable Maui through the supported UI.
+
+An independent [`configure-awc-sso.yml`](playbooks/configure-awc-sso.yml)
+playbook can create a default SAML/LDAP SSO configuration using an existing
+identity service and a separate protected variables file. It is not run
+automatically by the single-file operations; review its settings and current
+default before using it.
 
 These are existing-CCF workflows, not a CCF installer. The YAML input is also
 the intended future CCF installer handoff, but handoff generation is not yet

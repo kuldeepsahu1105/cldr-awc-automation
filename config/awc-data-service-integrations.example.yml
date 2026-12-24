@@ -14,7 +14,7 @@ awc_token: "{{ vault_awc_token }}"
 # awc_client_secret: "{{ vault_awc_client_secret }}"
 # awc_admin_username: "{{ vault_awc_admin_username }}"
 # awc_admin_password: "{{ vault_awc_admin_password }}"
-# awc_ca_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/awc-ca.pem"
+# awc_ca_path: "{{ lookup('env', 'PWD') }}/config/secrets/awc-ca.pem"
 
 # Existing AWC cluster and release to inspect; no CCF project is created.
 awc_workload_identity_kubeconfig_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"

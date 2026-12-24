@@ -17,6 +17,14 @@ class AwcApiError(Exception):
     """Safe API error that never includes response bodies or credentials."""
 
 
+class AwcApiStatusError(AwcApiError):
+    """HTTP failure with a safe status code for explicit fallback handling."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__("AWC returned HTTP %d for the requested API operation." % status)
+
+
 class AwcApi:
     def __init__(self, module):
         self.module = module
@@ -95,7 +103,7 @@ class AwcApi:
     def request(self, method, path, body=None, *, statuses=None, allow_list=False, headers=None):
         status, _, content = self._raw_request(method, path, body, headers=headers)
         if status not in (statuses or ((200,) if method == "GET" else (200, 202))):
-            raise AwcApiError("AWC returned HTTP %d for the requested API operation." % status)
+            raise AwcApiStatusError(status)
         try:
             value = json.loads(content) if content else {}
         except (ValueError, UnicodeError):

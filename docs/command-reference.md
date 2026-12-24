@@ -25,7 +25,8 @@ they have not been validated end to end against a live deployment.
 
 For CCF wrappers and most CCF playbooks, start with
 [`config/awc.env.example`](../config/awc.env.example). Select a different file
-with `AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"`. Direct CCF Ansible playbooks also
+with `AWC_ENV_FILE="$PWD/config/awc.env.coepse"` (using your prefix in the
+filename). Prefix-specific files are ignored by Git. Direct CCF Ansible playbooks also
 accept `CCF_AUTOMATION_ENV_FILE`, which takes precedence. The file is parsed as
 literal assignments, not sourced or shell-expanded. Environment variables
 override corresponding file values, including explicitly empty values. Do not
@@ -40,6 +41,16 @@ them, use `ansible-playbook --list-tasks`; `--syntax-check` checks parsing, not
 remote behavior. Do not assume `--check` is supported: several API mutation
 playbooks explicitly reject it. Standard Ansible options are described by
 `ansible-playbook --help`.
+
+## Local operations interfaces
+
+Run `./awc menu` for an interactive terminal menu or `./awc ui` for the
+loopback-only browser interface. `./awc ui --no-browser --port 8765` prints
+the private session URL without opening a browser. Select a listed operation
+and supply its private input files; additional CLI options and direct
+playbooks are separate. Do not share the session URL or command output.
+Closing the browser does not stop the server. If the server stops during a
+command, inspect the target and any remaining process before retrying.
 
 ## Single-file installation and data services
 
@@ -59,9 +70,9 @@ that `AWC_ARTIFACTS_BASE` accepts a leading `$HOME`, `${HOME}`, `$PWD`, or
 Exported environment settings override matching file environment settings,
 including empty values; dotenv variable settings may also be overridden.
 Temporary translated inputs are owner-only and removed after the process exits.
-Run the examples from the repository root; the setup commands in the README
-create the private `.artifacts/coepse/` input location. Place the selected CA
-bundle there before running the installer. The trust-bundle file path is resolved
+Run the examples from the repository root. The input file is independent of
+the automatically created `.artifacts/` directories. Set the CA bundle path to
+an existing file before running the installer. The trust-bundle file path is resolved
 from the invoking directory; use absolute paths for other file overrides.
 Dotenv values are not shell-expanded.
 
@@ -95,14 +106,15 @@ every infrastructure firewall or load balancer is restricted.
 
 ```sh
 # One command: existing CCF through the AWC application
-make install AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"
-# Or: ./awc install-from-ccf --config "$PWD/.artifacts/coepse/install.yml"
+make install
+# Or: ./awc install-from-ccf --config "$PWD/config/awc.env"
+# YAML alternative: make install AWC_ENV_FILE="$PWD/config/install.local.yml"
 
 # Independent logical stages, using the same input:
-./awc deploy-ccf-cluster --config "$PWD/.artifacts/coepse/install.yml"
-./awc install-awc-app --config "$PWD/.artifacts/coepse/install.yml"
+./awc deploy-ccf-cluster --config "$PWD/config/awc.env"
+./awc install-awc-app --config "$PWD/config/awc.env"
 # Optional earlier CCF profile/credential stage:
-./awc configure-ccf-prerequisites-for-awc --config "$PWD/.artifacts/coepse/install.yml"
+./awc configure-ccf-prerequisites-for-awc --config "$PWD/config/awc.env"
 ```
 
 The cluster stage also reconciles CCF profiles and creates or reuses the AWC
@@ -119,6 +131,9 @@ Either stage may bootstrap the robot when domain-admin credentials are used.
 The first stage may be rerun, but a CCF cluster commit whose outcome is uncertain
 must be inspected before retrying. The one-command path composes these same
 operations in one Ansible run and passes identities and credentials in memory.
+The optional prerequisites-only command does not create the catalog or chart
+repository: catalog installation creates or reuses them during the app stage.
+Helm installation does not use a CCF catalog.
 
 To deploy a data service, configure an existing AWC token or client credentials,
 storage, Vault and identity prerequisites, and a v1 request. The YAML input can
@@ -129,8 +144,8 @@ a separate private JSON request using an absolute path. See
 Then run:
 
 ```sh
-./awc deploy-data-service --config "$PWD/.artifacts/coepse/install.yml"
-# Or: make deploy-data-service AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"
+./awc deploy-data-service --config "$PWD/config/awc.env"
+# Or: make deploy-data-service
 ```
 
 AWC owns creation of the data-service CCF project. After deployment and role
@@ -148,6 +163,16 @@ may already exist; inspect them before retrying.
 Direct invocations of `manage-awc-data-service-deployment.yml` retain their
 previous behavior; set `awc_collect_workload_kubeconfigs: true` to enable the
 same collection there.
+
+The deployment verifies an existing IdP and an existing Vault canary by
+default. Set `awc_vault_manage: true` with the required backend settings to
+connect an existing Vault explicitly; initial connection requires separate
+confirmation as described in the integration example. The deployment registers
+or resumes the supplied storage service before creating the data service and
+reconciles roles afterward. It does not install Vault or provision the IdP.
+`playbooks/configure-awc-sso.yml` independently creates a default SAML/LDAP
+configuration for an existing identity service; it is not part of this
+single-file workflow.
 
 The YAML layout is a handoff input for a future CCF installer; generating it is
 not yet implemented. Existing CCF installation apply remains blocked pending
@@ -194,7 +219,7 @@ set its values in the environment file or use the corresponding playbook.
 For example:
 
 ```sh
-export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
+export AWC_ENV_FILE="$PWD/config/awc.env"
 ./ccf show-context
 ./ccf list-projects
 ./ccf configure-access-profile
@@ -226,11 +251,11 @@ files. Older unqualified aliases remain available for compatibility.
 Example:
 
 ```sh
-export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
+export AWC_ENV_FILE="$PWD/config/awc.env"
 ./awc list-data-services
-./awc register-storage-service --vars "$PWD/.artifacts/coepse/integrations.yml"
-./awc deploy-data-service-with-vars --vars "$PWD/.artifacts/coepse/integrations.yml"
-./awc reconcile-data-service-roles --vars "$PWD/.artifacts/coepse/integrations.yml"
+./awc register-storage-service --vars "$PWD/config/integrations.local.yml"
+./awc deploy-data-service-with-vars --vars "$PWD/config/integrations.local.yml"
+./awc reconcile-data-service-roles --vars "$PWD/config/integrations.local.yml"
 ```
 
 For deployment, configure the existing Vault canary, identity probe, AWC
@@ -244,15 +269,27 @@ and [credential storage](awc-credential-storage.md).
 
 ### Sizing defaults
 
-The generic examples deliberately require provider-specific flavor names.
-For the AWS **AWC project cluster**, the E2E reference values are provided
-in [`config/aws-awc-sizing.example.yml`](../config/aws-awc-sizing.example.yml):
-one `c7i-flex.2xlarge` master and three workers of the same type, 100 GiB
-each, plus a `t3a.small` bastion with 30 GiB. Review availability, quotas and
-cost; replace these for other providers. To use these values with the wrapper,
-copy the desired settings into your private provision file. With direct Ansible,
-the sizing file can instead be passed as an additional `-e @FILE`; review file
-precedence and all other required inputs.
+For the **AWC project cluster**, choose an example for
+[AWS](../config/aws-awc-sizing.example.yml),
+[GCP](../config/gcp-awc-sizing.example.yml),
+[Azure](../config/azure-awc-sizing.example.yml),
+[CCC](../config/ccc-awc-sizing.example.yml), or
+[third-party VM providers](../config/vmp-awc-sizing.example.yml).
+The AWS values come from the E2E reference; GCP and Azure values are illustrative,
+not validated recommendations. CCC OpenStack and third-party VM flavors are
+site-specific: the example names must be registered or replaced with existing
+flavors. Check provider availability, architecture, capacity, quotas, cost and
+actual workload requirements. To use the wrapper, copy the settings into your
+private input file (uppercase names for dotenv). With direct Ansible, the sizing
+file can instead be passed as an additional `-e @FILE`; review precedence and
+all other required inputs. These examples do not select a provider or guarantee
+adequate sizing for separate data-service clusters.
+Each file also provides separate Workspaces and Maui flavor examples based on
+the AWS E2E resource sizes; copy their `awc_nlx_*` settings to use them.
+The GCP bastion uses shared CPU; the Azure bastion candidate has 4 GiB rather
+than the requested 2 GiB. None of these candidates is verified as the cheapest:
+compare prices and capacity in the target region. CCC and VM-provider prices
+and flavor definitions are controlled by the local environment.
 
 The **CCF managed foundation** is a different pool. The optional AWS bootstrap
 renderer supplies `c5.2xlarge` control-plane and worker flavors, one control
@@ -305,7 +342,7 @@ for the named CCF actions in the preceding table: `projects`, `context`,
 The common pattern is:
 
 ```sh
-ansible-playbook -i inventory/hosts.yml playbooks/PLAYBOOK.yml -e @"$PWD/.artifacts/coepse/vars.yml"
+ansible-playbook -i inventory/hosts.yml playbooks/PLAYBOOK.yml -e @"$PWD/config/vars.local.yml"
 ```
 
 The inventory argument is needed for SSH-host workflows; localhost playbooks
@@ -334,10 +371,10 @@ are not ready-to-run production configurations.
 For example, after preparing the two separate configuration files:
 
 ```sh
-export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
-ansible-playbook playbooks/manage-ccf-dns-credential.yml -e @"$PWD/.artifacts/coepse/resources.yml"
-ansible-playbook playbooks/configure-ccf-certificate-profile.yml -e @"$PWD/.artifacts/coepse/resources.yml"
-ansible-playbook playbooks/deploy-ccf-cluster.yml -e @"$PWD/.artifacts/coepse/cluster.yml"
+export AWC_ENV_FILE="$PWD/config/awc.env"
+ansible-playbook playbooks/manage-ccf-dns-credential.yml -e @"$PWD/config/resources.local.yml"
+ansible-playbook playbooks/configure-ccf-certificate-profile.yml -e @"$PWD/config/resources.local.yml"
+ansible-playbook playbooks/deploy-ccf-cluster.yml -e @"$PWD/config/cluster.local.yml"
 ```
 
 Independent invocations do not share Ansible facts. Transfer any needed
@@ -447,7 +484,7 @@ effects before any authorized apply; the plan checker has limited coverage.
 
 `make help` displays wrapper help; `make menu`, `make projects` and
 `make context` are CCF shortcuts. `make test` runs the local Python test suite.
-`AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env" make projects` selects a CCF environment file.
+`AWC_ENV_FILE="$PWD/config/awc.env" make projects` selects a CCF environment file.
 
 ## Private outputs and recovery
 

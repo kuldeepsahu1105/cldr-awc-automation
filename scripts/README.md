@@ -8,7 +8,7 @@ without creating a key:
 
 ```sh
 python3 scripts/awc_service_oauth.py info \
-  --console-url https://console.example.test --ca-file "$PWD/.artifacts/coepse/secrets/console-ca.pem"
+  --console-url https://console.example.test --ca-file "$PWD/config/secrets/console-ca.pem"
 ```
 
 For client artifacts, configure `AWC_API_URL`, `AWC_ADMIN_USERNAME` and
@@ -18,11 +18,11 @@ Console certificate is not trusted by the system. The file must have mode
 0600. Set `--broker-ca-file` if the broker uses a different CA.
 
 ```sh
-python3 scripts/awc_service_oauth.py kafka --env-file "$PWD/.artifacts/coepse/awc.env" \
+python3 scripts/awc_service_oauth.py kafka --env-file "$PWD/config/awc.env" \
   --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/kafka"
-python3 scripts/awc_service_oauth.py nifi --env-file "$PWD/.artifacts/coepse/awc.env" \
+python3 scripts/awc_service_oauth.py nifi --env-file "$PWD/config/awc.env" \
   --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/nifi"
-python3 scripts/awc_service_oauth.py ssb --env-file "$PWD/.artifacts/coepse/awc.env" \
+python3 scripts/awc_service_oauth.py ssb --env-file "$PWD/config/awc.env" \
   --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/ssb"
 ```
 

@@ -1,0 +1,204 @@
+---
+- name: Install AWC Workspaces and Maui
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Read the private AWC environment
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/read-env.py"
+          - "{{ lookup('env', 'AWC_ENV_FILE', default=playbook_dir ~ '/../config/awc.env') }}"
+      changed_when: false
+      check_mode: false
+      register: awc_nlx_environment
+      no_log: true
+
+    - name: Resolve existing AWC credentials
+      ansible.builtin.set_fact:
+        awc_nlx_settings:
+          api_url: "{{ lookup('env', 'AWC_API_URL', default=source.AWC_API_URL | default('')) }}"
+          token: "{{ lookup('env', 'AWC_TOKEN', default=source.AWC_TOKEN | default('')) }}"
+          client_id: "{{ lookup('env', 'AWC_CLIENT_ID', default=source.AWC_CLIENT_ID | default('')) }}"
+          client_secret: "{{ lookup('env', 'AWC_CLIENT_SECRET', default=source.AWC_CLIENT_SECRET | default('')) }}"
+          ca_file: "{{ lookup('env', 'AWC_CA_FILE', default=source.AWC_CA_FILE | default('')) }}"
+          prefix: "{{ lookup('env', 'PREFIX', default=source.PREFIX | default('')) }}"
+          cloud_credential_name: "{{ lookup('env', 'CCF_CLOUD_CREDENTIAL_NAME', default=source.CCF_CLOUD_CREDENTIAL_NAME | default('')) }}"
+      vars:
+        source: "{{ awc_nlx_environment.stdout | from_json }}"
+      no_log: true
+
+    - name: Require existing integration and infrastructure inputs
+      ansible.builtin.assert:
+        that:
+          - awc_nlx_settings.api_url is match('^https://[^/@?#\s]+/?$')
+          - awc_nlx_settings.token | length > 0 or (awc_nlx_settings.client_id | length > 0 and awc_nlx_settings.client_secret | length > 0)
+          - awc_nlx_settings.cloud_credential_name | length > 0
+          - awc_nlx_bucket | default('') | length > 0
+          - awc_workload_identity_kubeconfig_path | default(ccf_cluster_kubeconfig_path | default('')) | length > 0
+        fail_msg: Supply existing AWC access, a registered app bucket, CCF cloud credential and AWC hub kubeconfig.
+      no_log: true
+
+    - name: Inspect the existing AWC release
+      kubernetes.core.helm_info:
+        kubeconfig: "{{ awc_workload_identity_kubeconfig_path | default(ccf_cluster_kubeconfig_path) }}"
+        name: "{{ awc_workload_identity_release_name | default(awc_nlx_settings.prefix ~ '-awc') }}"
+        release_namespace: "{{ awc_workload_identity_namespace | default('awc-core') }}"
+        get_all_values: true
+      register: awc_nlx_release
+      changed_when: false
+      no_log: true
+
+    - name: Require AWC workload identity features
+      ansible.builtin.assert:
+        that:
+          - awc_nlx_release.status.status | default('') | upper == 'DEPLOYED'
+          - (awc_nlx_release.status.release_values | default({})).get('features', {}).get('workloadDelegation', false) | bool
+          - (awc_nlx_release.status.release_values | default({})).get('features', {}).get('childNamespaceDelegation', false) | bool
+          - (awc_nlx_release.status.release_values | default({})).get('features', {}).get('knoxTrustedIssuer', false) | bool
+        fail_msg: Enable AWC workload identity features on the existing release before installing Workspaces and Maui.
+
+    - name: Verify the existing IdP and Vault integrations
+      cldr.automation.awc_deployment_prerequisites:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        vault_test_secret_prefix: "{{ awc_vault_test_secret_prefix | default(awc_nlx_settings.prefix) }}"
+        identity_probe: "{{ awc_identity_probe_member | default('admins') }}"
+        identity_probe_type: "{{ awc_identity_probe_type | default('group') }}"
+      no_log: true
+
+    - name: Prepare Workspaces from the live platform catalog
+      cldr.automation.awc_nlx_plan:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        kind: workspaces
+        prefix: "{{ awc_nlx_settings.prefix }}"
+        cloud_credential_name: "{{ awc_nlx_settings.cloud_credential_name }}"
+        bucket: "{{ awc_nlx_bucket }}"
+        master_flavor: "{{ awc_nlx_workspaces_master_flavor | default(awc_nlx_master_flavor | default(ccf_cluster_master_flavor | default(''))) }}"
+        worker_flavor: "{{ awc_nlx_workspaces_worker_flavor | default(awc_nlx_worker_flavor | default(ccf_cluster_worker_flavor | default(''))) }}"
+        bastion_flavor: "{{ awc_nlx_bastion_flavor | default(ccf_cluster_bastion_flavor | default('')) }}"
+        hardware_tier: "{{ awc_nlx_workspaces_hardware_tier | default('default') }}"
+        request_overrides: "{{ awc_nlx_workspaces_request_overrides | default({}) }}"
+      register: awc_workspaces_plan
+      no_log: true
+
+    - name: Deploy or reuse Workspaces
+      cldr.automation.awc_blueprint_deployment:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        deployment: "{{ awc_workspaces_plan.request }}"
+        expected_blueprint_names: "{{ awc_workspaces_plan.blueprint_names }}"
+        expected_deployment_id: "{{ awc_workspaces_plan.existing_deployment_id | default(omit, true) }}"
+        poll_interval: "{{ awc_deployment_poll_interval | default(30) | int }}"
+        poll_timeout: "{{ awc_deployment_poll_timeout | default(7200) | int }}"
+      register: awc_workspaces
+      no_log: true
+
+    - name: Explain the remaining check-mode limitation
+      ansible.builtin.debug:
+        msg: Workspaces passed preflight. Maui cannot be planned until Workspaces is deployed and its dependencies exist.
+      when: ansible_check_mode and awc_workspaces.planned | default(false)
+
+    - name: Stop before planning unavailable Workspaces dependencies
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode and awc_workspaces.planned | default(false)
+
+    - name: Require a healthy Workspaces deployment before Maui
+      ansible.builtin.assert:
+        that:
+          - awc_workspaces.deployments | length == 1
+          - awc_workspaces.deployments[0].status == 'deployed'
+        fail_msg: Workspaces must finish successfully before Maui dependencies can be selected.
+
+    - name: Prepare Maui with live Workspaces dependencies
+      cldr.automation.awc_nlx_plan:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        kind: maui
+        prefix: "{{ awc_nlx_settings.prefix }}"
+        cloud_credential_name: "{{ awc_nlx_settings.cloud_credential_name }}"
+        bucket: "{{ awc_nlx_bucket }}"
+        master_flavor: "{{ awc_nlx_maui_master_flavor | default(awc_nlx_master_flavor | default(ccf_cluster_master_flavor | default(''))) }}"
+        worker_flavor: "{{ awc_nlx_maui_worker_flavor | default(awc_nlx_worker_flavor | default(ccf_cluster_worker_flavor | default(''))) }}"
+        bastion_flavor: "{{ awc_nlx_bastion_flavor | default(ccf_cluster_bastion_flavor | default('')) }}"
+        hardware_tier: "{{ awc_nlx_maui_hardware_tier | default('default') }}"
+        workspace_deployment_id: "{{ awc_workspaces.deployments[0].blueprint_deployment_id }}"
+        request_overrides: "{{ awc_nlx_maui_request_overrides | default({}) }}"
+      register: awc_maui_plan
+      no_log: true
+
+    - name: Deploy or reuse Maui
+      cldr.automation.awc_blueprint_deployment:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        deployment: "{{ awc_maui_plan.request }}"
+        expected_blueprint_names: "{{ awc_maui_plan.blueprint_names }}"
+        expected_deployment_id: "{{ awc_maui_plan.existing_deployment_id | default(omit, true) }}"
+        poll_interval: "{{ awc_deployment_poll_interval | default(30) | int }}"
+        poll_timeout: "{{ awc_deployment_poll_timeout | default(7200) | int }}"
+      register: awc_maui
+      no_log: true
+
+    - name: Explain the Maui check-mode result
+      ansible.builtin.debug:
+        msg: Maui passed preflight. Gateway routing requires a deployed Maui instance.
+      when: ansible_check_mode and awc_maui.planned | default(false)
+
+    - name: Stop before routing to an undeployed Maui instance
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode and awc_maui.planned | default(false)
+
+    - name: Require a healthy Maui deployment
+      ansible.builtin.assert:
+        that:
+          - awc_maui.deployments | length == 1
+          - awc_maui.deployments[0].status == 'deployed'
+        fail_msg: Maui did not reach a healthy deployed state.
+
+    - name: Validate optional gateway provider location
+      ansible.builtin.assert:
+        that:
+          - not (awc_maui_gateway_region | default('') | length > 0 and awc_maui_gateway_provider_url | default('') | length > 0)
+          - awc_maui_gateway_region | default('') == '' or awc_maui_gateway_region is match('^(af|ap|ca|cn|eu|il|me|mx|sa|us)-(?!iso)[a-z0-9-]+-[0-9]+$')
+          - awc_maui_gateway_region | default('') == '' or awc_maui_gateway_provider_type | default('EXTERNAL_BACKEND_PROVIDER_AWS_BEDROCK') == 'EXTERNAL_BACKEND_PROVIDER_AWS_BEDROCK'
+        fail_msg: Choose a supported Bedrock region or an explicit provider URL, not both. Use the URL for other AWS partitions.
+      when: awc_maui_gateway_enabled | default(false) | bool
+
+    - name: Configure a route to an existing gateway backend
+      cldr.automation.awc_gateway_route:
+        api_url: "{{ awc_nlx_settings.api_url }}"
+        token: "{{ awc_nlx_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_nlx_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_nlx_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_nlx_settings.ca_file | default(omit, true) }}"
+        deployment_id: "{{ awc_maui.deployments[0].blueprint_deployment_id }}"
+        backend_id: "{{ awc_maui_gateway_backend_id }}"
+        provider_type: "{{ awc_maui_gateway_provider_type | default('EXTERNAL_BACKEND_PROVIDER_AWS_BEDROCK') }}"
+        upstream_model: "{{ awc_maui_gateway_upstream_model }}"
+        provider_url: "{{ awc_maui_gateway_provider_url if awc_maui_gateway_provider_url | default('') | length > 0 else ('https://bedrock-runtime.' ~ awc_maui_gateway_region ~ '.amazonaws.com' ~ ('.cn' if awc_maui_gateway_region.startswith('cn-') else '')) if awc_maui_gateway_region | default('') | length > 0 else omit }}"
+        endpoint_name: "{{ awc_maui_gateway_endpoint_name | default(awc_nlx_settings.prefix ~ '-maui') }}"
+        route_name: "{{ awc_maui_gateway_route_name | default(awc_nlx_settings.prefix ~ '-chat') }}"
+        model_name: "{{ awc_maui_gateway_model_name | default(awc_nlx_settings.prefix ~ '-chat') }}"
+        journal_path: "{{ awc_maui_gateway_journal }}"
+      when: awc_maui_gateway_enabled | default(false) | bool
+
+    - name: Explain remaining chat setup
+      ansible.builtin.debug:
+        msg: Workspaces and Maui are deployed. Verify and test a chat model, then enable Maui in AWC.

@@ -1,6 +1,6 @@
 ---
 # One private input for the existing-CCF workflow and optional data service.
-# Copy to the git-ignored .artifacts/coepse directory, chmod 600, and replace example values.
+# Copy to config/install.local.yml or another private location, chmod 600, and replace example values.
 # CCF installer handoff generation is not implemented yet.
 environment:
   CCF_API_URL: "https://api.ccf.example.com"
@@ -42,9 +42,10 @@ ccf_certificate_acme_server: production
 # DNS-01 needs a public authoritative zone and provider API access; it does
 # not require inbound port 80. Do not open port 80 for DNS-01.
 # Public CA certificates only. Use appropriate staging roots for ACME staging.
-ccf_certificate_trust_bundle_file: .artifacts/coepse/secrets/approved-ca-bundle.pem
+ccf_certificate_trust_bundle_file: config/secrets/approved-ca-bundle.pem
 ccf_project_dns_enabled: true
 ccf_project_cert_trust_enabled: false
+# Copy values from config/{aws,gcp,azure,ccc,vmp}-awc-sizing.example.yml.
 # Select actual flavors from the cluster's provider, not the DNS provider.
 ccf_cluster_master_flavor: replace-master-flavor
 ccf_cluster_worker_flavor: replace-worker-flavor
@@ -73,3 +74,25 @@ awc_catalog_marketplace_registry: container.repository.cloudera.com/awc/cloudera
 # AWC token or client credentials above. make deploy-data-service runs separately.
 # Workload kubeconfigs are collected in a private, hub-scoped directory under
 # .artifacts/coepse/kubeconfigs/data-services by default. An override must be absolute.
+#
+# For make install-maui, set an existing AWC registered app-bucket name:
+# awc_nlx_bucket: existing-registered-app-bucket
+# Optionally override the CCF_CLUSTER_* flavors above for data-service clusters.
+# awc_nlx_master_flavor: provider-master-flavor
+# awc_nlx_worker_flavor: provider-worker-flavor
+# awc_nlx_bastion_flavor: provider-bastion-flavor
+# awc_vault_test_secret_prefix: coepse
+# awc_identity_probe_member: admins
+# awc_identity_probe_type: group
+#
+# Optional route to an already registered Bedrock backend. Use the actual
+# backend ID, model and regional runtime URL from CAII; no key is copied here.
+# awc_maui_gateway_enabled: false
+# awc_maui_gateway_backend_id: "k8s:namespace:backend-name"
+# awc_maui_gateway_upstream_model: us.anthropic.claude-sonnet-5-5
+# Choose the backend's region OR its explicit URL for verification:
+# awc_maui_gateway_region: us-east-1
+# awc_maui_gateway_provider_url: https://bedrock-runtime.us-east-1.amazonaws.com
+# awc_maui_gateway_endpoint_name: coepse-maui
+# awc_maui_gateway_route_name: coepse-chat
+# awc_maui_gateway_model_name: coepse-chat

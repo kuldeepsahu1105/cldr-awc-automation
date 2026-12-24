@@ -42,6 +42,7 @@ BOOL_SETTINGS = set("""
 CCF_PROJECT_DNS_ENABLED CCF_PROJECT_CERT_TRUST_ENABLED
 CCF_CLUSTER_PENDING_CHANGES AWC_CATALOG_MARKETPLACE_ENABLED
 AWC_MARKETPLACE_ENABLED CCF_DNS_USE_LETS_ENCRYPT
+AWC_MAUI_GATEWAY_ENABLED
 """.split())
 
 
@@ -159,7 +160,7 @@ def artifacts_base(environment):
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=("resources", "cluster", "install", "install-existing", "data-service"), required=True)
+    parser.add_argument("--stage", choices=("resources", "cluster", "install", "install-existing", "data-service", "maui"), required=True)
     parser.add_argument("--config", required=True, help="private .env, .yml, or .yaml input")
     args = parser.parse_args()
     path = Path(args.config).absolute()
@@ -196,9 +197,9 @@ def run():
             name = os.environ.get("CCF_CLOUD_CREDENTIAL_NAME", environment.get("CCF_CLOUD_CREDENTIAL_NAME", ""))
             if not name.startswith(name_prefix):
                 raise ValueError(f"CCF_CLOUD_CREDENTIAL_NAME must start with {name_prefix} when creating it")
-    if args.stage != "data-service":
+    if args.stage not in ("data-service", "maui"):
         variables["awc_provision_stage"] = args.stage
-    else:
+    elif args.stage == "data-service":
         variables["awc_deployment_action"] = "ensure"
         variables["awc_collect_workload_kubeconfigs"] = True
     if args.stage == "install-existing":
@@ -214,7 +215,7 @@ def run():
         variables.setdefault(key, prefix + "-awc")
         if not isinstance(variables[key], str) or not variables[key] or variables[key] != variables[key].strip():
             raise ValueError(f"{key} must be a nonempty string without surrounding whitespace")
-        if args.stage not in ("install-existing", "data-service") and not variables[key].startswith(name_prefix):
+        if args.stage not in ("install-existing", "data-service", "maui") and not variables[key].startswith(name_prefix):
             raise ValueError(f"{key} must start with {name_prefix}")
     variables.setdefault("awc_workload_identity_release_name",
                          variables["awc_catalog_release"] if variables["awc_deployment_method"] == "catalog"
@@ -228,6 +229,8 @@ def run():
     kubeconfigs = target / "kubeconfigs"
     private_directory(secrets)
     private_directory(kubeconfigs)
+    if args.stage == "maui":
+        variables.setdefault("awc_maui_gateway_journal", str(secrets / "maui-gateway.json"))
     robots = secrets / "ccf-robots"
     ssh_keys = secrets / "ssh"
     private_directory(robots)
@@ -239,7 +242,7 @@ def run():
     if not variables.get("ccf_cluster_kubeconfig_path"):
         variables["ccf_cluster_kubeconfig_path"] = str(kubeconfigs / "awc.yaml")
     variables.setdefault("awc_data_service_kubeconfig_dir", str(kubeconfigs / "data-services"))
-    if args.stage == "data-service" and "ccf_cluster_kubeconfig_path" in variables:
+    if args.stage in ("data-service", "maui") and "ccf_cluster_kubeconfig_path" in variables:
         variables.setdefault("awc_workload_identity_kubeconfig_path", variables["ccf_cluster_kubeconfig_path"])
 
     bundle_file = variables.pop("ccf_certificate_trust_bundle_file", None)
@@ -301,6 +304,7 @@ def run():
         result = subprocess.run(
             ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
              str(ROOT / ("playbooks/manage-awc-data-service-deployment.yml" if args.stage == "data-service"
+                         else "playbooks/install-awc-maui.yml" if args.stage == "maui"
                          else "playbooks/deploy-ccf-cluster-and-install-awc-app.yml")), "-e", "@" + str(vars_path)],
             cwd=ROOT, env=env, check=False,
         )

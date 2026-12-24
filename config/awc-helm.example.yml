@@ -38,7 +38,7 @@ awc_marketplace_registry: container.repository.cloudera.com/awc/cloudera/marketp
 # knoxTrustedIssuer so AWC can authenticate workloads in deployed clusters.
 # Development marketplace: docker-dev.repository.cloudera.com/cloudera/awc/marketplace/v2/int/
 # Internal marketplace: docker-private.infra.cloudera.com/cloudera/awc-marketplace/v2/dev
-# awc_ccf_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/ccf-ca.pem"
-# awc_registry_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/registry-ca.pem"
-# awc_release_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/release-ca.pem"
-# awc_console_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/console-ca.pem"
+# awc_ccf_ca_file: "{{ lookup('env', 'PWD') }}/config/secrets/ccf-ca.pem"
+# awc_registry_ca_file: "{{ lookup('env', 'PWD') }}/config/secrets/registry-ca.pem"
+# awc_release_ca_file: "{{ lookup('env', 'PWD') }}/config/secrets/release-ca.pem"
+# awc_console_ca_file: "{{ lookup('env', 'PWD') }}/config/secrets/console-ca.pem"

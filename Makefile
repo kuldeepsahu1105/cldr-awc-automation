@@ -1,12 +1,12 @@
 AWC_ENV_FILE ?= config/awc.env
 export AWC_ENV_FILE
 
-.PHONY: help menu projects context configure-ccf-prerequisites-for-awc deploy-ccf-cluster install-awc-app install deploy-data-service test
+.PHONY: help menu projects context configure-ccf-prerequisites-for-awc deploy-ccf-cluster install-awc-app install deploy-data-service install-maui test
 
 help:
 	@./awc --help
 	@./ccf --help
-	@printf '\n%s\n' 'Make shortcuts: make configure-ccf-prerequisites-for-awc, make deploy-ccf-cluster, make install-awc-app, make install, make deploy-data-service, make test'
+	@printf '\n%s\n' 'Make shortcuts: make configure-ccf-prerequisites-for-awc, make deploy-ccf-cluster, make install-awc-app, make install, make deploy-data-service, make install-maui, make test'
 
 configure-ccf-prerequisites-for-awc:
 	@./awc configure-ccf-prerequisites-for-awc --config "$(AWC_ENV_FILE)"
@@ -22,6 +22,9 @@ install:
 
 deploy-data-service:
 	@./awc deploy-data-service --config "$(AWC_ENV_FILE)"
+
+install-maui:
+	@./awc install-maui --config "$(AWC_ENV_FILE)"
 
 menu:
 	@./ccf

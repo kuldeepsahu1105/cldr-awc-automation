@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CCF / AWC Operations</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <!-- THESIS: An operation is a layered working record, not a dashboard of invented status.
+  OWN-WORLD: An eleven-step neutral ramp, fine ruled surfaces and restrained magenta mark active work.
+  STORY: Select an actual command, supply private file paths, confirm changes and inspect its outcome.
+  FIRST VIEWPORT: A compact operation index sits beside an input sheet and a separate execution record.
+  FORM: Layered exposure record, selected by the operator; seed a4f2ab65. -->
+  <header class="masthead">
+    <div><strong>CCF / AWC</strong><span>OPERATIONS</span></div>
+    <p>Local interface <span aria-hidden="true">/</span> Existing environments</p>
+    <div class="session"><span class="session-dot"></span> LOCAL SESSION</div>
+  </header>
+  <div class="zone-ramp" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <main class="workspace">
+    <aside class="index" aria-labelledby="index-title">
+      <div class="index-header">
+        <h1 id="index-title">Operations</h1>
+        <p>Choose an action to prepare its record.</p>
+      </div>
+      <label class="search-label" for="filter">Find an operation</label>
+      <input id="filter" type="search" placeholder="Search CCF or AWC">
+      <nav id="operations" aria-label="Available operations"><p>Loading operations…</p></nav>
+    </aside>
+    <section class="work-area" aria-labelledby="operation-title">
+      <div class="sheet sheet-input">
+        <div class="sheet-heading">
+          <div>
+            <h2 id="operation-title">Prepare an operation</h2>
+            <p id="operation-description">Choose an action from the index. Your configuration stays in your private file.</p>
+          </div>
+          <span id="operation-kind" class="kind">READY</span>
+        </div>
+        <form id="operation-form" novalidate>
+          <fieldset id="input-fields" disabled>
+            <div class="field" id="config-field">
+              <label for="config">Private configuration file</label>
+              <input id="config" type="text" autocomplete="off" spellcheck="false" placeholder="config/awc.env.coepse">
+              <p>Absolute path, or relative to this repository. File must be owned by you and mode 0600.</p>
+            </div>
+            <div class="field" id="vars-field" hidden>
+              <label for="vars">Private variables files</label>
+              <textarea id="vars" rows="2" spellcheck="false" placeholder="config/integrations.local.yml"></textarea>
+              <p>One file path per line. Each must be owner-only.</p>
+            </div>
+            <div class="field" id="method-field" hidden>
+              <label for="method">Installation method</label>
+              <select id="method"><option value="catalog">CCF catalog</option><option value="helm">Helm</option></select>
+            </div>
+            <label id="confirmation-field" class="confirmation" hidden>
+              <input id="confirmation" type="checkbox">
+              <span>I understand this operation can change infrastructure.</span>
+            </label>
+            <button type="submit" id="run-button">Run operation <span aria-hidden="true">↗</span></button>
+          </fieldset>
+        </form>
+        <p id="form-error" class="error" role="alert"></p>
+      </div>
+      <section class="sheet sheet-output" aria-labelledby="record-title">
+        <div class="record-heading">
+          <div><h2 id="record-title">Execution record</h2><p id="record-name">No operation started</p></div>
+          <span id="record-status" class="status" role="status">IDLE</span>
+        </div>
+        <pre id="output" tabindex="0">Output will appear here while an operation runs.</pre>
+        <div class="record-footer"><span>OUTPUT IS KEPT IN MEMORY ONLY</span><span>Review output before sharing; it may contain sensitive details.</span></div>
+      </section>
+    </section>
+  </main>
+  <footer class="footer"><span>LOCAL CONTROL</span><span>CCF / AWC AUTOMATION</span><span>Run from an existing environment</span></footer>
+</body>
+</html>

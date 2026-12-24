@@ -1,0 +1,20 @@
+---
+# Illustrative AWC project-cluster sizes matching the AWS project's 8 vCPU,
+# 16 GiB target. Register the custom type in CCF if necessary; check region,
+# quotas, image architecture, cost and workload sizing before use.
+ccf_cluster_master_flavor: e2-custom-8-16384
+ccf_cluster_master_count: 1
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_flavor: e2-custom-8-16384
+ccf_cluster_worker_count: 3
+ccf_cluster_worker_disk_gib: 100
+# Two shared vCPUs, 2 GiB. CPU time is shared and may be throttled.
+ccf_cluster_bastion_flavor: e2-small
+ccf_cluster_bastion_disk_gib: 30
+
+# Illustrative counterparts of the E2E AWS Workspaces and Maui sizes; verify
+# custom-type support in CCF and all selected blueprint group requirements.
+awc_nlx_workspaces_master_flavor: e2-standard-8
+awc_nlx_workspaces_worker_flavor: e2-standard-16
+awc_nlx_maui_master_flavor: e2-custom-8-16384
+awc_nlx_maui_worker_flavor: e2-custom-16-32768

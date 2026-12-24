@@ -1,0 +1,20 @@
+---
+# Illustrative AWC project-cluster sizes matching the AWS project's 8 vCPU,
+# 16 GiB target. Check region, quotas, image architecture, cost and sizing.
+ccf_cluster_master_flavor: Standard_F8s_v2
+ccf_cluster_master_count: 1
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_flavor: Standard_F8s_v2
+ccf_cluster_worker_count: 3
+ccf_cluster_worker_disk_gib: 100
+# This candidate is 2 vCPU/4 GiB, not the 2 GiB target. Select an available
+# provider-supported 2 vCPU/2 GiB option if your Azure region offers one.
+ccf_cluster_bastion_flavor: Standard_B2s
+ccf_cluster_bastion_disk_gib: 30
+
+# Illustrative counterparts of the E2E AWS Workspaces and Maui sizes.
+# Verify availability and the selected blueprint's group requirements.
+awc_nlx_workspaces_master_flavor: Standard_D8s_v5
+awc_nlx_workspaces_worker_flavor: Standard_D16s_v5
+awc_nlx_maui_master_flavor: Standard_F8s_v2
+awc_nlx_maui_worker_flavor: Standard_F16s_v2

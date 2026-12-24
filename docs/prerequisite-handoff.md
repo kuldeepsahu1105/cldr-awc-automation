@@ -30,7 +30,7 @@ See `config/awc-provision.example.yml` and the CCF resource guide.
 For AWS, set `EXTERNAL_CIDRS` in your private `awc.env` to the common
 comma-separated list of restricted ingress CIDRs. The example defaults to the
 provided Cloudera VPN egress addresses; replace them if your operators use
-different sources. Pass the absolute path to `.artifacts/coepse/awc.env` under
+different sources. Pass the absolute path to `config/awc.env` under
 the repository to the handoff commands, or set `AWC_ENV_FILE` to that path.
 The handoff copies it to `bastion_ssh_allowed_cidrs`. An optional
 `BASTION_SSH_ALLOWED_CIDRS` can narrow that list, but cannot include sources
@@ -76,7 +76,7 @@ endpoint and all existing ingress before applying:
 ```sh
 # Omit --enable-http-ingress to prepare the default with no port 80 rule.
 python3 scripts/prepare-aws-acme-http-ingress.py \
-  --ingress-env-file "$PWD/.artifacts/coepse/awc.env" --security-group-id sg-0123456789abcdef0 \
+  --ingress-env-file "$PWD/config/awc.env" --security-group-id sg-0123456789abcdef0 \
   --destination "$PWD/.artifacts/coepse/acme-http.tfvars.json" --enable-http-ingress
 terraform -chdir=terraform/aws-acme-http-ingress init
 terraform -chdir=terraform/aws-acme-http-ingress plan \
@@ -156,8 +156,8 @@ terraform:
 awc:
   awc_deployment_method: helm
   # Choose exactly one of these protected credential sources:
-  ccf_cloud_gcp_service_account_json: "{{ (lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/gcp-bundle.json') | from_json).credential.private_key_json }}"
-  # ccf_cloud_gcp_service_account_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/service-account.json"
+  ccf_cloud_gcp_service_account_json: "{{ (lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/config/secrets/gcp-bundle.json') | from_json).credential.private_key_json }}"
+  # ccf_cloud_gcp_service_account_file: "{{ lookup('env', 'PWD') }}/config/secrets/service-account.json"
   # Include the remaining AWC settings here.
 ```
 
@@ -221,8 +221,8 @@ export AUTOMATION_ROOT="$PWD"
 umask 077
 mkdir -p "$AUTOMATION_ROOT/.artifacts/coepse"
 python3 "$AUTOMATION_ROOT/scripts/prepare-prerequisite-handoff.py" \
-  --stage terraform --environment "$AUTOMATION_ROOT/.artifacts/coepse/environment.yml" \
-  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --stage terraform --environment "$AUTOMATION_ROOT/config/environment.local.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/config/awc.env" \
   --destination "$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfvars.json"
 ```
 
@@ -262,7 +262,7 @@ From the same deployer root, backend and workspace, run:
 ```bash
 set -o pipefail
 terraform output -json | python3 "$AUTOMATION_ROOT/scripts/prepare-prerequisite-handoff.py" \
-  --environment "$AUTOMATION_ROOT/.artifacts/coepse/environment.yml" \
+  --environment "$AUTOMATION_ROOT/config/environment.local.yml" \
   --destination "$AUTOMATION_ROOT/.artifacts/coepse/new-awc-vars.json" \
   --verified-aws-vpc-id vpc-VERIFIED --confirm-aws-state-identity
 ```

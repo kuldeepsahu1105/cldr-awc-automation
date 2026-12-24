@@ -5,6 +5,11 @@
 config/local.yml
 config/ccf.local.yml
 config/awc.env
+config/awc.env.*
+!config/awc.env.example
+config/*.local.yml
+config/*.local.yaml
+config/secrets/
 inventory/local.yml
 *.retry
 __pycache__/

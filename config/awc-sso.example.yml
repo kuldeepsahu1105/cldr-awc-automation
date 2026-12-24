@@ -6,13 +6,13 @@ awc_admin_username: admin
 awc_admin_password: "{{ lookup('ansible.builtin.env', 'AWC_ADMIN_PASSWORD') }}"
 awc_sso_name: example-ldap
 awc_sso_ldap_url: ldaps://identity.example.com:636
-awc_sso_ldap_ca_cert_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/ldap-ca.pem"
+awc_sso_ldap_ca_cert_path: "{{ lookup('env', 'PWD') }}/config/secrets/ldap-ca.pem"
 awc_sso_ldap_bind_dn: cn=admin,dc=example,dc=com
 awc_sso_ldap_bind_password: "{{ lookup('ansible.builtin.env', 'AWC_LDAP_BIND_PASSWORD') }}"
 awc_sso_user_search_base: ou=users,dc=example,dc=com
 awc_sso_group_search_base: ou=groups,dc=example,dc=com
 awc_sso_saml_keycloak_metadata_url: https://identity.example.com/realms/example/protocol/saml/descriptor
 # Optional CA bundle for Console and metadata HTTPS connections.
-# awc_sso_https_ca_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/https-ca.pem"
+# awc_sso_https_ca_path: "{{ lookup('env', 'PWD') }}/config/secrets/https-ca.pem"
 # Add a different login origin only if you trust it with the admin credentials.
 # awc_sso_login_allowed_origins: ["https://login.example.com"]

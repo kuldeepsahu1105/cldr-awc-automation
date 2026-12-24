@@ -7,11 +7,14 @@ env_file="${AWC_ENV_FILE:-"$root/config/awc.env"}"
 usage() {
   cat <<'EOF'
 Usage:
+  ./awc ui [--no-browser] [--port PORT]           Open the local operations interface
+  ./awc menu                                      Open the CCF / AWC terminal menu
   ./awc configure-ccf-prerequisites-for-awc --config FILE  Configure CCF credentials and profiles for AWC
   ./awc deploy-ccf-cluster --config FILE           Create or reuse the AWC project and cluster
   ./awc install-awc-app --config FILE              Install AWC via Helm or CCF catalog
   ./awc install-from-ccf --config FILE             Deploy the cluster and install AWC
   ./awc deploy-data-service --config FILE          Deploy a data service on existing AWC
+  ./awc install-maui --config FILE                 Install Workspaces and Maui on existing AWC
   ./awc install-with-vars --method METHOD --vars FILE
   ./awc install-awc-with-helm --vars FILE     Install or upgrade AWC with Helm
   ./awc deploy-data-service-with-vars [--vars FILE ...]  Deploy using separate variables files
@@ -44,16 +47,25 @@ case "${1:-}" in
 esac
 
 case "${1:-}" in
+  ui)
+    shift
+    exec python3 "$root/scripts/operations-ui.py" "$@"
+    ;;
+  menu)
+    [[ $# -eq 1 ]] || { usage >&2; exit 2; }
+    exec python3 "$root/scripts/operations-tui.py"
+    ;;
   ''|-h|--help|help)
     [[ $# -le 1 ]] || { usage >&2; exit 2; }
     usage ;;
-  configure-ccf-prerequisites-for-awc|deploy-ccf-cluster|install-awc-app|install-from-ccf|deploy-data-service)
+  configure-ccf-prerequisites-for-awc|deploy-ccf-cluster|install-awc-app|install-from-ccf|deploy-data-service|install-maui)
     case "$1" in
       configure-ccf-prerequisites-for-awc) stage=resources ;;
       deploy-ccf-cluster) stage=cluster ;;
       install-awc-app) stage=install-existing ;;
       install-from-ccf) stage=install ;;
       deploy-data-service) stage=data-service ;;
+      install-maui) stage=maui ;;
     esac
     shift
     if [[ $# -eq 0 ]]; then

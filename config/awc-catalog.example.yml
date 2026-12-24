@@ -1,6 +1,6 @@
 ---
-# Run: ansible-playbook playbooks/install-awc-app-with-ccf-catalog.yml -e @"$PWD/.artifacts/coepse/awc-catalog.yml"
-# Copy to the git-ignored .artifacts directory and encrypt credentials using Ansible Vault.
+# Run: ansible-playbook playbooks/install-awc-app-with-ccf-catalog.yml -e @"$PWD/config/awc-catalog.local.yml"
+# Copy to a private location and encrypt credentials using Ansible Vault.
 # Configure CCF authentication, organization, repository name and catalog name
 # separately in AWC_ENV_FILE (see config/awc.env.example).
 # Requires kubernetes.core, its Python Kubernetes client, dig and curl.

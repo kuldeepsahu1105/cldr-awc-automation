@@ -54,10 +54,20 @@ options:
     description: C(ensure) creates or reuses a deployment; C(list) inventories deployments.
   deployment:
     type: dict
-    description: A v0 deployApp request body, excluding appId when resolving by app name.
+    description: A deployment request body. For v0, omit appId when resolving by app name.
   deployment_file:
     type: path
     description: JSON v1 CreateBlueprintDeploymentRequest file.
+  expected_blueprint_name:
+    type: str
+    description: Reject a v1 deployment whose catalog blueprint name differs.
+  expected_blueprint_names:
+    type: list
+    elements: str
+    description: Accepted live catalog names for a v1 deployment.
+  expected_deployment_id:
+    type: int
+    description: Require reuse of this existing v1 deployment ID; never create a replacement.
   sizing_blueprint_id:
     type: int
     description:
@@ -164,6 +174,9 @@ def main():
             "action": {"type": "str", "choices": ["ensure", "list"], "default": "ensure"},
             "deployment": {"type": "dict", "no_log": True},
             "deployment_file": {"type": "path", "no_log": True},
+            "expected_blueprint_name": {"type": "str"},
+            "expected_blueprint_names": {"type": "list", "elements": "str", "default": []},
+            "expected_deployment_id": {"type": "int"},
             "sizing_blueprint_id": {"type": "int"},
             "return_request_fingerprint": {"type": "bool", "default": False},
             "expected_request_fingerprint": {"type": "str", "no_log": True},
@@ -176,6 +189,14 @@ def main():
         supports_check_mode=True,
     )
     args = module.params
+    if args["expected_blueprint_name"] and args["expected_blueprint_names"]:
+        module.fail_json(msg="Choose expected_blueprint_name or expected_blueprint_names, not both.")
+    if args["expected_deployment_id"] is not None and (
+            args["api_version"] != "v1" or args["expected_deployment_id"] <= 0):
+        module.fail_json(msg="expected_deployment_id requires a positive v1 deployment ID.")
+    expected_blueprint_names = args["expected_blueprint_names"] or (
+        [args["expected_blueprint_name"]] if args["expected_blueprint_name"] else []
+    )
     api = urlsplit(args["api_url"])
     if (api.scheme != "https" or not api.hostname or api.username or api.password
             or api.path not in ("", "/") or api.query or api.fragment):
@@ -184,7 +205,9 @@ def main():
         if args["api_version"] == "v0":
             if not isinstance(args["deployment"], dict):
                 module.fail_json(msg="Provide the v0 marketplace deployment configuration.")
-        elif not args["deployment_file"]:
+        elif args["deployment"] is not None and args["deployment_file"]:
+            module.fail_json(msg="Provide either a v1 deployment request or a JSON request file, not both.")
+        elif args["deployment"] is None and not args["deployment_file"]:
             module.fail_json(msg="Provide a JSON v1 deployment request file.")
     if args["poll_interval"] < 1 or args["poll_timeout"] < 0:
         module.fail_json(msg="poll_interval must be positive and poll_timeout cannot be negative.")
@@ -335,14 +358,17 @@ def main():
                 and (not isinstance(deployment_payload["version"], str) or not deployment_payload["version"])):
             fail("The v0 deployment version must be a non-empty string.")
     elif args["action"] == "ensure":
-        deployment_path = args["deployment_file"]
-        try:
-            if not os.path.isfile(deployment_path) or os.path.getsize(deployment_path) > 1024 * 1024:
-                fail("The v1 deployment file must be a regular JSON file no larger than 1 MiB.")
-            with open(deployment_path, "r", encoding="utf-8") as handle:
-                deployment_payload = json.load(handle)
-        except (OSError, ValueError, UnicodeError):
-            fail("The v1 deployment file could not be read as JSON.")
+        if args["deployment"] is not None:
+            deployment_payload = deepcopy(args["deployment"])
+        else:
+            deployment_path = args["deployment_file"]
+            try:
+                if not os.path.isfile(deployment_path) or os.path.getsize(deployment_path) > 1024 * 1024:
+                    fail("The v1 deployment file must be a regular JSON file no larger than 1 MiB.")
+                with open(deployment_path, "r", encoding="utf-8") as handle:
+                    deployment_payload = json.load(handle)
+            except (OSError, ValueError, UnicodeError):
+                fail("The v1 deployment file could not be read as JSON.")
         if not isinstance(deployment_payload, dict):
             fail("The v1 deployment request must be a JSON object.")
         name = deployment_payload.get("name")
@@ -460,6 +486,12 @@ def main():
         while True:
             current = find_existing(list_items(), name, name_field)
             if current:
+                if args["expected_deployment_id"] is not None and (
+                        current.get("blueprint_deployment_id") != args["expected_deployment_id"]):
+                    fail("The existing deployment no longer matches the platform registry ID.")
+                if args["api_version"] == "v1" and expected_blueprint_names and (
+                        current.get("blueprint_name") not in expected_blueprint_names):
+                    fail("The existing deployment name belongs to a different blueprint.")
                 status = str(current.get("status", "")).lower()
                 if status == "failed":
                     fail("AWC deployment reached failed status; inspect the deployment in AWC.")
@@ -539,12 +571,20 @@ def main():
 
     existing = find_existing(items, name, "service_name")
     if existing:
+        if args["expected_deployment_id"] is not None and (
+                existing.get("blueprint_deployment_id") != args["expected_deployment_id"]):
+            fail("The existing deployment no longer matches the platform registry ID.")
+        if expected_blueprint_names and existing.get("blueprint_name") not in expected_blueprint_names:
+            fail("The existing deployment name belongs to a different blueprint.")
         status = str(existing.get("status", "")).lower()
         if status in ("failed", "deleting", "delete_failed"):
             fail("An existing deployment with this exact name has failed; inspect it before retrying.")
         if status not in ("deployed", "degraded"):
             existing = wait_for(name, "service_name")
         finish([existing], changed=False, msg="Reused the existing AWC blueprint deployment.")
+
+    if args["expected_deployment_id"] is not None:
+        fail("The platform registry deployment is missing; inspect AWC before retrying.")
 
     if has_auto_workers(deployment):
         blueprint_id = args["sizing_blueprint_id"]
@@ -640,6 +680,8 @@ def main():
             or not isinstance(accepted.get("status"), str) or not accepted["status"]
             or not isinstance(accepted.get("created_at"), str) or not accepted["created_at"]):
         fail("AWC returned an invalid v1 deployment acceptance response.")
+    if expected_blueprint_names and accepted["blueprint_name"] not in expected_blueprint_names:
+        fail("AWC accepted a different blueprint than expected; inspect the deployment before retrying.")
     created = wait_for(name, "service_name")
     if str(created.get("status", "")).lower() == "degraded":
         finish([created], changed=True, msg="AWC blueprint deployment was created in degraded state; inspect status_reason.")

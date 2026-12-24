@@ -97,9 +97,8 @@ multiple organizations. Keep this file private.
 For the single-file existing-CCF-to-AWC flow, start with
 [`config/install.example.yml`](../config/install.example.yml) or
 [`config/install.env.example`](../config/install.env.example). Run
-`make install AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"`, or use
-`./awc deploy-ccf-cluster --config "$PWD/.artifacts/coepse/install.yml"` followed by
-`./awc install-awc-app --config "$PWD/.artifacts/coepse/install.yml"`. See the
+`make install`, or use `./awc deploy-ccf-cluster --config "$PWD/config/awc.env"`
+followed by `./awc install-awc-app --config "$PWD/config/awc.env"`. See the
 [single-file command reference](command-reference.md#single-file-installation-and-data-services)
 for prerequisites, data-service deployment and workload kubeconfig collection.
 Run other commands from the repository root:

@@ -73,7 +73,7 @@ credentials and the independently selected Flux URL/tag are always required.
 that other installer-created ingress is safe, especially with a custom
 Terraform variables file.
 Alternatively, put the common restricted `EXTERNAL_CIDRS` in a private
-`awc.env` under `.artifacts/coepse/` and pass its absolute path to both the bootstrap
+`awc.env` under `config/` and pass its absolute path to both the bootstrap
 renderer and input-staging command below, or set `AWC_ENV_FILE` to that path.
 An optional `INFRA_KUBERNETES_ACCESS_HOSTS` can narrow the common list, but
 cannot include sources outside it. Conflicting YAML values and world-open
@@ -121,8 +121,8 @@ umask 077
 mkdir -p "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse"
 # Change to the reviewed Terraform deployer directory before running:
 terraform output -json | python3 "$AUTOMATION_ROOT/scripts/prepare-aws-ccf-bootstrap.py" \
-  --environment "$AUTOMATION_ROOT/.artifacts/coepse/shared-environment.yml" \
-  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --environment "$AUTOMATION_ROOT/config/shared-environment.local.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/config/awc.env" \
   --destination "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse/bootstrap.env" \
   --verified-aws-vpc-id vpc-REPLACE \
   --confirm-aws-state-identity
@@ -133,12 +133,12 @@ unencrypted SSH keypair, and the signed license in that same directory:
 
 ```sh
 terraform output -json | python3 "$AUTOMATION_ROOT/scripts/stage-aws-ccf-inputs.py" \
-  --environment "$AUTOMATION_ROOT/.artifacts/coepse/shared-environment.yml" \
-  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --environment "$AUTOMATION_ROOT/config/shared-environment.local.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/config/awc.env" \
   --environment-id coepse --config-dir "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse" \
-  --iam-csv "$AUTOMATION_ROOT/.artifacts/coepse/secrets/iam-credentials.csv" \
-  --ssh-private-key "$AUTOMATION_ROOT/.artifacts/coepse/secrets/ssh-key" --ssh-public-key "$AUTOMATION_ROOT/.artifacts/coepse/secrets/ssh-key.pub" \
-  --license-file "$AUTOMATION_ROOT/.artifacts/coepse/secrets/license.txt" --license-sha256 "$CCF_LICENSE_SHA256" \
+  --iam-csv "$AUTOMATION_ROOT/config/secrets/iam-credentials.csv" \
+  --ssh-private-key "$AUTOMATION_ROOT/config/secrets/ssh-key" --ssh-public-key "$AUTOMATION_ROOT/config/secrets/ssh-key.pub" \
+  --license-file "$AUTOMATION_ROOT/config/secrets/license.txt" --license-sha256 "$CCF_LICENSE_SHA256" \
   --verified-aws-vpc-id vpc-REPLACE --confirm-aws-state-identity
 ```
 
@@ -265,6 +265,10 @@ security-group ingress cannot be verified before execution. An approval flag,
 private subnet or reviewed external Terraform plan does not establish that the
 installer itself cannot create unrestricted ingress. Install CCF through an
 independently secured process before using the AWC workflow.
+**TODO — CCC:** support CCF installation on existing CCC infrastructure after
+the selected installer release and its OpenStack and Flux ingress configuration
+can be reviewed and effective ingress verified. Until then, CCC-backed AWC
+workflows require an existing CCF.
 The installer playbook displays the configured image reference and tag before
 running. A digest-only or untagged image is shown with no version specified;
 the tag is an image label, not a verified product version.

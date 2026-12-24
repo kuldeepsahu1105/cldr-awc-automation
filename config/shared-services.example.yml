@@ -62,8 +62,8 @@
 
 shared_ldap_enabled: true
 shared_keycloak_enabled: true
-shared_identity_cert_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/certificate-chain.pem"
-shared_identity_key_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/private-key.pem"
+shared_identity_cert_file: "{{ lookup('env', 'PWD') }}/config/secrets/certificate-chain.pem"
+shared_identity_key_file: "{{ lookup('env', 'PWD') }}/config/secrets/private-key.pem"
 # The certificate must cover both names. Trust its CA on the controller, or
 # set shared_identity_ca_path to the CA bundle on the controller.
 # HTTPS, LDAP and NFS listeners default to loopback. Set appropriate bind

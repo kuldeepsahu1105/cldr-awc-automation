@@ -56,7 +56,7 @@ explicitly and no authentication method is assumed to have permission.
   ```yaml
   ccf_certificate_trust_bundle:
     - name: approved-issuer-roots
-      pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/approved-ca-bundle.pem') }}"
+      pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/config/secrets/approved-ca-bundle.pem') }}"
   ```
 
   Supply the reviewed CA certificates for the selected issuer and environment;
