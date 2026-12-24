@@ -1,77 +1,140 @@
 ---
-- name: Inspect an existing CCF project
+- name: Manage CCF projects
   hosts: localhost
   gather_facts: false
   vars:
     ccf_access_key: "{{ lookup('env', 'TAIKUN_ACCESS_KEY') }}"
     ccf_secret_key: "{{ lookup('env', 'TAIKUN_SECRET_KEY') }}"
   tasks:
-    - name: Validate CCF target
+    - name: Require a valid project action
       ansible.builtin.assert:
         that:
-          - ccf_api_url is defined
-          - ccf_api_url is match('^https://[^/@?#]+/?$')
-          - ccf_organization_id | default('') | string is match('^[1-9][0-9]*$')
-          - ccf_project_id | default('') | string is match('^[1-9][0-9]*$')
-          - ccf_organization_id | int <= 2147483647
-          - ccf_project_id | int <= 2147483647
-          - ccf_project_name | default('') | length > 0
-          - ccf_access_key | length > 0
-          - ccf_secret_key | length > 0
-        fail_msg: Set the HTTPS API URL, organization ID, project ID and name, and TAIKUN_ACCESS_KEY/TAIKUN_SECRET_KEY.
-      no_log: true
+          - ccf_project_action | default('ensure') in ['ensure', 'list', 'inspect']
+        fail_msg: Project action must be ensure, list or inspect.
 
-    - name: Read the selected project
-      ansible.builtin.uri:
-        url: "{{ ccf_api_url | regex_replace('/$', '') }}/api/v1/projects?Id={{ ccf_project_id | int }}&OrganizationId={{ ccf_organization_id | int }}&Limit=2&Offset=0"
-        method: GET
-        url_username: "{{ ccf_access_key }}"
-        url_password: "{{ ccf_secret_key }}"
-        force_basic_auth: true
-        validate_certs: true
-        ca_path: "{{ ccf_api_ca_path | default(omit, true) }}"
-        follow_redirects: none
-        timeout: 20
-        status_code: 200
-        return_content: true
-      register: project_response
-      changed_when: false
-      failed_when: false
-      no_log: true
-
-    - name: Require a successful CCF API response
+    - name: Reject check mode for project changes
       ansible.builtin.assert:
-        that:
-          - project_response.status | default(-1) | int == 200
-        fail_msg: "CCF project lookup failed (HTTP status {{ project_response.status | default(-1) }}); check connectivity, TLS trust and credentials."
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for project creation.
+      when: ccf_project_action | default('ensure') == 'ensure'
 
-    - name: Validate project response shape
-      ansible.builtin.assert:
-        that:
-          - project_response.json is defined
-          - project_response.json.data is defined
-          - project_response.json.data is sequence
-          - project_response.json.data is not string
-          - project_response.json.data | length == 1
-          - project_response.json.totalCount | default(-1) | int == 1
-          - project_response.json.hasMore is sameas false
-        fail_msg: CCF did not return exactly one complete project match.
-      no_log: true
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: "{{ 'project' if ccf_project_action | default('ensure') == 'ensure' else 'common' }}"
+      when: ccf_project_action | default('ensure') in ['ensure', 'list']
 
-    - name: Verify the exact project identity
-      ansible.builtin.assert:
-        that:
-          - project_response.json.data[0].id | int == ccf_project_id | int
-          - project_response.json.data[0].organizationId | int == ccf_organization_id | int
-          - project_response.json.data[0].name == ccf_project_name
-        fail_msg: The returned project does not match the configured ID, organization and name.
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+      when: ccf_project_action | default('ensure') in ['ensure', 'list']
 
-    - name: Show selected project
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+      when: ccf_project_action | default('ensure') == 'ensure'
+
+    - name: List or configure CCF projects
+      cldr.automation.ccf_project:
+        api_url: "{{ ccf_settings.api_url }}"
+        action: "{{ ccf_project_action | default('ensure') }}"
+        organization_id: "{{ ccf_organization_id | int if ccf_project_action | default('ensure') == 'ensure' else omit }}"
+        name: "{{ ccf_project_name if ccf_project_action | default('ensure') == 'ensure' else omit }}"
+        cloud_credential_name: "{{ ccf_settings.cloud_credential_name if ccf_project_action | default('ensure') == 'ensure' else omit }}"
+        access_profile_name: "{{ ccf_profile_name if ccf_project_action | default('ensure') == 'ensure' else omit }}"
+        monitoring: "{{ ccf_settings.project_monitoring | bool if ccf_project_action | default('ensure') == 'ensure' and ccf_settings.project_monitoring | length > 0 else omit }}"
+        # Creation-only settings: IDs and version are checked on reuse; enablement flags cannot be verified.
+        kubernetes_version: "{{ ccf_project_kubernetes_version | default(omit) }}"
+        kubernetes_profile_id: "{{ ccf_project_kubernetes_profile_id | default(omit) }}"
+        alerting_profile_id: "{{ ccf_project_alerting_profile_id | default(omit) }}"
+        dns_credential_id: "{{ ccf_project_dns_credential_id | default(omit) }}"
+        certificate_profile_id: "{{ ccf_project_certificate_profile_id | default(omit) }}"
+        dns_enabled: "{{ ccf_project_dns_enabled | default(omit) }}"
+        cert_trust_enabled: "{{ ccf_project_cert_trust_enabled | default(omit) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_project_result
+      when: ccf_project_action | default('ensure') in ['ensure', 'list']
+
+    - name: Show CCF projects
       ansible.builtin.debug:
-        msg:
-          id: "{{ project_response.json.data[0].id }}"
-          name: "{{ project_response.json.data[0].name }}"
-          organization_id: "{{ project_response.json.data[0].organizationId }}"
-          status: "{{ project_response.json.data[0].status | default('not reported') }}"
-          health: "{{ project_response.json.data[0].health | default('not reported') }}"
-          kubernetes: "{{ project_response.json.data[0].isKubernetes | default('not reported') }}"
+        var: ccf_project_result.projects
+      when: ccf_project_action | default('ensure') == 'list'
+
+    - name: Report the configured CCF project
+      ansible.builtin.debug:
+        msg: "CCF project {{ ccf_project_result.project.name }} (ID {{ ccf_project_result.project.id }}) is configured."
+      when: ccf_project_action | default('ensure') == 'ensure'
+
+    - name: Inspect the selected CCF project
+      when: ccf_project_action | default('ensure') == 'inspect'
+      block:
+        - name: Validate CCF target
+          ansible.builtin.assert:
+            that:
+              - ccf_api_url is defined
+              - ccf_api_url is match('^https://[^/@?#]+/?$')
+              - ccf_organization_id | default('') | string is match('^[1-9][0-9]*$')
+              - ccf_project_id | default('') | string is match('^[1-9][0-9]*$')
+              - ccf_organization_id | int <= 2147483647
+              - ccf_project_id | int <= 2147483647
+              - ccf_project_name | default('') | length > 0
+              - ccf_access_key | length > 0
+              - ccf_secret_key | length > 0
+            fail_msg: Set the HTTPS API URL, organization ID, project ID and name, and TAIKUN_ACCESS_KEY/TAIKUN_SECRET_KEY.
+          no_log: true
+
+        - name: Read the selected project
+          ansible.builtin.uri:
+            url: "{{ ccf_api_url | regex_replace('/$', '') }}/api/v1/projects?Id={{ ccf_project_id | int }}&OrganizationId={{ ccf_organization_id | int }}&Limit=2&Offset=0"
+            method: GET
+            url_username: "{{ ccf_access_key }}"
+            url_password: "{{ ccf_secret_key }}"
+            force_basic_auth: true
+            validate_certs: true
+            ca_path: "{{ ccf_api_ca_path | default(omit, true) }}"
+            follow_redirects: none
+            timeout: 20
+            status_code: 200
+            return_content: true
+          register: project_response
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+        - name: Require a successful CCF API response
+          ansible.builtin.assert:
+            that:
+              - project_response.status | default(-1) | int == 200
+            fail_msg: "CCF project lookup failed (HTTP status {{ project_response.status | default(-1) }}); check connectivity, TLS trust and credentials."
+
+        - name: Validate project response shape
+          ansible.builtin.assert:
+            that:
+              - project_response.json is defined
+              - project_response.json.data is defined
+              - project_response.json.data is sequence
+              - project_response.json.data is not string
+              - project_response.json.data | length == 1
+              - project_response.json.totalCount | default(-1) | int == 1
+              - project_response.json.hasMore is sameas false
+            fail_msg: CCF did not return exactly one complete project match.
+          no_log: true
+
+        - name: Verify the exact project identity
+          ansible.builtin.assert:
+            that:
+              - project_response.json.data[0].id | int == ccf_project_id | int
+              - project_response.json.data[0].organizationId | int == ccf_organization_id | int
+              - project_response.json.data[0].name == ccf_project_name
+            fail_msg: The returned project does not match the configured ID, organization and name.
+
+        - name: Show selected project
+          ansible.builtin.debug:
+            msg:
+              id: "{{ project_response.json.data[0].id }}"
+              name: "{{ project_response.json.data[0].name }}"
+              organization_id: "{{ project_response.json.data[0].organizationId }}"
+              status: "{{ project_response.json.data[0].status | default('not reported') }}"
+              health: "{{ project_response.json.data[0].health | default('not reported') }}"
+              kubernetes: "{{ project_response.json.data[0].isKubernetes | default('not reported') }}"

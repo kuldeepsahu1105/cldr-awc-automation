@@ -1,0 +1,61 @@
+---
+- name: Configure AWC SAML and LDAP SSO
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    awc_sso_idp_host: "{{ hostvars[groups['idp_grp'][0]].ansible_host | default('') if groups.get('idp_grp', []) | length > 0 else '' }}"
+  tasks:
+    - name: Require inputs for default SSO settings
+      ansible.builtin.assert:
+        that:
+          - awc_sso_name | default('') | length > 0 or name_prefix | default('') | length > 0
+          - awc_sso_ldap_url | default('') | length > 0 or awc_sso_idp_host | length > 0
+          - openldap__base_dn | default('') | length > 0 or (awc_sso_ldap_bind_dn | default('') | length > 0 and awc_sso_user_search_base | default('') | length > 0 and awc_sso_group_search_base | default('') | length > 0)
+        fail_msg: Supply an SSO name or prefix, LDAP URL or identity host, and a base DN or explicit LDAP search and bind DNs.
+      no_log: true
+
+    - name: Configure SSO using the Console API
+      cldr.automation.awc_sso_configuration:
+        api_url: "{{ awc_console_url | default('https://console.' ~ (awc_dns_cluster_domain | default(''))) }}"
+        admin_username: "{{ awc_admin_username | default(awc_ldap_username | default('admin')) }}"
+        admin_password: "{{ awc_admin_password | default(awc_ldap_password | default('')) }}"
+        ca_path: "{{ awc_sso_https_ca_path | default(omit, true) }}"
+        # Only add trusted HTTPS origins: the Console login redirect receives admin credentials.
+        login_allowed_origins: "{{ awc_sso_login_allowed_origins | default([]) }}"
+        ldap_ca_path: "{{ awc_sso_ldap_ca_cert_path | default('./ldap.crt') }}"
+        metadata_xml: "{{ awc_sso_saml_idp_metadata_xml | default('') }}"
+        metadata_url: "{{ awc_sso_saml_keycloak_metadata_url | default('https://' ~ (keycloak__docker_domain_name | default('')) ~ '/realms/' ~ (keycloak__realm | default('')) ~ '/protocol/saml/descriptor') }}"
+        configuration:
+          name: "{{ awc_sso_name | default((name_prefix | default('')) ~ '-ldap') }}"
+          saml_config:
+            gateway_url: "{{ awc_sso_saml_gateway_url | default('https://' ~ (awc_dns_cluster_domain | default(''))) }}"
+            authn_requests_signed: "{{ awc_sso_saml_authn_requests_signed | default(false) | bool }}"
+            want_assertions_signed: "{{ awc_sso_saml_want_assertions_signed | default(true) | bool }}"
+            max_auth_lifetime: "{{ awc_sso_saml_max_auth_lifetime | default(3600) | int }}"
+            username_attribute: "{{ awc_sso_saml_username_attribute | default('NameID') }}"
+            groups_attribute: "{{ awc_sso_saml_groups_attribute | default('groups') }}"
+          ldap_config:
+            ldap_url: "{{ awc_sso_ldap_url | default('ldap://' ~ awc_sso_idp_host ~ ':389') }}"
+            ldap_bind_dn: "{{ awc_sso_ldap_bind_dn | default('cn=admin,' ~ (openldap__base_dn | default(''))) }}"
+            ldap_bind_password: "{{ awc_sso_ldap_bind_password | default(openldap__admin_password | default('')) }}"
+            user_search_base: "{{ awc_sso_user_search_base | default('ou=users,' ~ (openldap__base_dn | default(''))) }}"
+            user_search_filter: "{{ awc_sso_user_search_filter | default('(&(objectClass=inetOrgPerson)(uid={0}))') }}"
+            group_search_base: "{{ awc_sso_group_search_base | default('ou=groups,' ~ (openldap__base_dn | default(''))) }}"
+            group_search_filter: "{{ awc_sso_group_search_filter | default('(&(objectClass=groupOfNames)(member={0}))') }}"
+            email_attribute: "{{ awc_sso_email_attribute | default('mail') }}"
+      register: awc_sso_result
+      no_log: true
+      ignore_errors: true
+
+    - name: Report SSO configuration failure safely
+      ansible.builtin.fail:
+        msg: >-
+          {{ 'SSO creation may have reached AWC. Inspect the Console before retrying; no automatic retry was made.'
+             if awc_sso_result.changed | default(false) | bool
+             else 'SSO configuration failed before creation; check inputs and Console connectivity.' }}
+      when: awc_sso_result is failed
+
+    - name: Report SSO outcome
+      ansible.builtin.debug:
+        msg: "{{ awc_sso_result.msg }}"

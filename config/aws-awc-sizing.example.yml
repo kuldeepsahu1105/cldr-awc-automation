@@ -1,0 +1,17 @@
+---
+# AWS AWC project-cluster sizing from the E2E deployment profile.
+# Review availability, quota, cost and sizing before copying into private vars.
+# These values are not portable defaults for Azure, GCP, CCC or other hardware.
+# This is the AWC project cluster, not the CCF foundation or data-service pool.
+ccf_cluster_master_flavor: c7i-flex.2xlarge
+ccf_cluster_master_count: 1
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_flavor: c7i-flex.2xlarge
+ccf_cluster_worker_count: 3
+ccf_cluster_worker_disk_gib: 100
+ccf_cluster_bastion_flavor: t3a.small
+ccf_cluster_bastion_disk_gib: 30
+
+# The E2E profile uses v1.36.2 for this project. Select a version registered
+# and supported by your CCF; do not assume it is available:
+# ccf_project_kubernetes_version: "v1.36.2"

@@ -1,0 +1,48 @@
+---
+- name: Select AWC bootstrap credentials
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require an AWC installation method
+      ansible.builtin.assert:
+        that:
+          - awc_deployment_method | default('') in ['catalog', 'helm']
+          - awc_resource_auth | default('robot') in ['admin', 'robot']
+          - awc_cloud_credential_action | default('reuse') in ['reuse', 'ensure', 'ensure_aws']
+          - ccf_project_action | default('ensure') == 'ensure'
+          - not ansible_check_mode
+        fail_msg: Set awc_deployment_method to catalog or helm and use project ensure outside check mode.
+      tags: always
+
+    - name: Validate certificate inputs before bootstrap
+      ansible.builtin.import_tasks: tasks/ccf-certificate-input-validation.yml
+
+    - name: Select bootstrap authentication
+      ansible.builtin.set_fact:
+        awc_use_robot_for_ccf: false
+
+    - name: Select any configured installer robot credentials
+      ansible.builtin.import_tasks: tasks/awc-select-robot-credentials.yml
+
+    - name: Load bootstrap authentication
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Select robot bootstrap when using domain-admin credentials
+      ansible.builtin.set_fact:
+        awc_bootstrap_required: "{{ ccf_settings.email | length > 0 }}"
+      no_log: true
+
+    - name: Require domain-admin access for cloud credential creation
+      ansible.builtin.assert:
+        that:
+          - awc_cloud_credential_action | default('reuse') == 'reuse' or awc_bootstrap_required | bool
+        fail_msg: Cloud credential creation requires the domain-admin bootstrap stage.
+
+- name: Bootstrap robot credentials with domain-admin access
+  ansible.builtin.import_playbook: awc-bootstrap.yml
+  when: awc_bootstrap_required
+
+- name: Provision AWC resources
+  ansible.builtin.import_playbook: awc-provision-resources.yml

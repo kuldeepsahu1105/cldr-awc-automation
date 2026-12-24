@@ -1,0 +1,9 @@
+---
+- name: Validate certificate-profile inputs before resource writes
+  cldr.automation.ccf_certificate_inputs:
+    name: "{{ ccf_certificate_name | default('') }}"
+    action: "{{ ccf_certificate_action | default('ensure') }}"
+    issuer_mode: "{{ ccf_certificate_issuer | default(omit) }}"
+    acme_email: "{{ ccf_certificate_acme_email | default(omit) if ccf_certificate_action | default('ensure') == 'ensure' and ccf_certificate_issuer | default('letsencrypt', true) == 'letsencrypt' else omit }}"
+    acme_server: "{{ ccf_certificate_acme_server | default(omit) if ccf_certificate_action | default('ensure') == 'ensure' and ccf_certificate_issuer | default('letsencrypt', true) == 'letsencrypt' else omit }}"
+    trust_bundle: "{{ ccf_certificate_trust_bundle | default(omit) }}"

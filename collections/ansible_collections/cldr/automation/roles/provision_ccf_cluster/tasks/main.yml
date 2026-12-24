@@ -1,0 +1,147 @@
+---
+- name: Validate cluster inputs
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.prefix is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
+      - ccf_cluster_master_flavor | default('') | trim | length > 0
+      - ccf_cluster_worker_flavor | default('') | trim | length > 0
+      - ccf_cluster_bastion_flavor | default('') | trim | length > 0
+      - ccf_cluster_master_flavor == ccf_cluster_master_flavor | trim
+      - ccf_cluster_worker_flavor == ccf_cluster_worker_flavor | trim
+      - ccf_cluster_bastion_flavor == ccf_cluster_bastion_flavor | trim
+      - ccf_cluster_kubeconfig_path | default('') | length > 0
+      - ccf_cluster_master_count | string is match('^[0-9]+$')
+      - ccf_cluster_worker_count | string is match('^[0-9]+$')
+      - ccf_cluster_master_count | int <= 1000
+      - ccf_cluster_worker_count | int <= 1000
+      - ccf_cluster_master_disk_gib | string is match('^[0-9]+$')
+      - ccf_cluster_worker_disk_gib | string is match('^[0-9]+$')
+      - ccf_cluster_bastion_disk_gib | string is match('^[0-9]+$')
+      - ccf_cluster_master_disk_gib | int >= 30 and ccf_cluster_master_disk_gib | int <= 4095
+      - ccf_cluster_worker_disk_gib | int >= 30 and ccf_cluster_worker_disk_gib | int <= 4095
+      - ccf_cluster_bastion_disk_gib | int >= 30 and ccf_cluster_bastion_disk_gib | int <= 4095
+      - (ccf_cluster_master_count | int * ccf_cluster_master_disk_gib | int) + (ccf_cluster_worker_count | int * ccf_cluster_worker_disk_gib | int) + (ccf_cluster_bastion_disk_gib | int) <= 102400
+      - ccf_project_name | length + ccf_settings.prefix | length + 8 <= 40
+      - ccf_cluster_master_count | int == 0 or ccf_project_name | length + ccf_settings.prefix | length + 8 + (ccf_cluster_master_count | string | length) <= 40
+      - ccf_cluster_worker_count | int == 0 or ccf_project_name | length + ccf_settings.prefix | length + 8 + (ccf_cluster_worker_count | string | length) <= 40
+      - ccf_cluster_health_retries | string is match('^[1-9][0-9]*$')
+      - ccf_cluster_health_delay | string is match('^[0-9]+$')
+      - ccf_cluster_pending_changes is boolean
+      - ccf_settings.project_monitoring in ['', 'true', 'false']
+    fail_msg: Set PREFIX, the three cluster flavors, a kubeconfig path, and valid node and polling settings.
+
+- name: Reject check mode for cluster provisioning
+  ansible.builtin.assert:
+    that: [not ansible_check_mode]
+    fail_msg: Check mode is not supported for cluster provisioning.
+
+- name: Inspect the kubeconfig parent directory
+  ansible.builtin.stat:
+    path: "{{ ccf_cluster_kubeconfig_path | dirname | default('.', true) }}"
+    follow: true
+  register: ccf_cluster_kubeconfig_parent
+
+- name: Require an existing writable kubeconfig directory
+  ansible.builtin.assert:
+    that:
+      - ccf_cluster_kubeconfig_parent.stat.isdir | default(false)
+      - ccf_cluster_kubeconfig_parent.stat.writeable | default(false)
+    fail_msg: The kubeconfig parent directory must exist and be writable.
+
+- name: Create or reuse the cluster project
+  cldr.automation.ccf_project:
+    api_url: "{{ ccf_settings.api_url }}"
+    organization_id: "{{ ccf_organization_id | int }}"
+    name: "{{ ccf_project_name }}"
+    cloud_credential_name: "{{ ccf_settings.cloud_credential_name | default(omit, true) }}"
+    cloud_credential_id: "{{ ccf_project_cloud_credential_id | default(omit) }}"
+    access_profile_name: "{{ ccf_profile_name if ccf_project_access_profile_id is not defined or ccf_settings.access_profile | length > 0 else omit }}"
+    access_profile_id: "{{ ccf_project_access_profile_id | default(omit) }}"
+    monitoring: "{{ ccf_settings.project_monitoring | bool if ccf_settings.project_monitoring | length > 0 else omit }}"
+    kubernetes_version: "{{ ccf_project_kubernetes_version | default(omit) }}"
+    kubernetes_profile_id: "{{ ccf_project_kubernetes_profile_id | default(omit) }}"
+    alerting_profile_id: "{{ ccf_project_alerting_profile_id | default(omit) }}"
+    dns_credential_id: "{{ ccf_project_dns_credential_id | default(omit) }}"
+    certificate_profile_id: "{{ ccf_project_certificate_profile_id | default(omit) }}"
+    dns_enabled: "{{ ccf_project_dns_enabled | default(omit) }}"
+    cert_trust_enabled: "{{ ccf_project_cert_trust_enabled | default(omit) }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+  register: ccf_cluster_project
+
+- name: Ensure project server quota
+  cldr.automation.ccf_project_quota:
+    api_url: "{{ ccf_settings.api_url }}"
+    organization_id: "{{ ccf_organization_id | int }}"
+    project_id: "{{ ccf_cluster_project.project.id }}"
+    server_cpu: "{{ 8 * (ccf_cluster_master_count | int + ccf_cluster_worker_count | int) + 2 }}"
+    server_ram_gib: "{{ 32 * (ccf_cluster_master_count | int + ccf_cluster_worker_count | int) + 4 }}"
+    server_disk_gib: "{{ (ccf_cluster_master_count | int * ccf_cluster_master_disk_gib | int) + (ccf_cluster_worker_count | int * ccf_cluster_worker_disk_gib | int) + ccf_cluster_bastion_disk_gib | int }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+- name: Bind cluster flavors
+  cldr.automation.ccf_project_flavors:
+    api_url: "{{ ccf_settings.api_url }}"
+    organization_id: "{{ ccf_organization_id | int }}"
+    project_id: "{{ ccf_cluster_project.project.id }}"
+    cloud_credential_id: "{{ ccf_cluster_project.cloud_credential_id }}"
+    flavors: "{{ [ccf_cluster_master_flavor, ccf_cluster_worker_flavor, ccf_cluster_bastion_flavor] | unique | list }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+- name: Create or reuse cluster nodes
+  cldr.automation.ccf_project_nodes:
+    api_url: "{{ ccf_settings.api_url }}"
+    project_id: "{{ ccf_cluster_project.project.id }}"
+    name_prefix: "{{ ccf_settings.prefix }}"
+    master_count: "{{ ccf_cluster_master_count | int }}"
+    worker_count: "{{ ccf_cluster_worker_count | int }}"
+    master_flavor: "{{ ccf_cluster_master_flavor }}"
+    worker_flavor: "{{ ccf_cluster_worker_flavor }}"
+    bastion_flavor: "{{ ccf_cluster_bastion_flavor }}"
+    master_disk_gib: "{{ ccf_cluster_master_disk_gib | int }}"
+    worker_disk_gib: "{{ ccf_cluster_worker_disk_gib | int }}"
+    bastion_disk_gib: "{{ ccf_cluster_bastion_disk_gib | int }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+  register: ccf_cluster_nodes
+
+- name: Explain recovery of previously staged nodes
+  ansible.builtin.debug:
+    msg: CCF does not report whether reused nodes were committed. After an interrupted run, inspect CCF and set ccf_cluster_pending_changes=true if they still need a commit.
+  when: not ccf_cluster_nodes.changed
+
+- name: Commit and wait for the cluster
+  cldr.automation.ccf_project_deployment:
+    api_url: "{{ ccf_settings.api_url }}"
+    organization_id: "{{ ccf_organization_id | int }}"
+    project_id: "{{ ccf_cluster_project.project.id }}"
+    project_name: "{{ ccf_cluster_project.project.name }}"
+    pending_changes: "{{ ccf_cluster_nodes.changed or ccf_cluster_pending_changes }}"
+    retries: "{{ ccf_cluster_health_retries | int }}"
+    delay: "{{ ccf_cluster_health_delay | int }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+- name: Create or reuse and download the kubeconfig
+  cldr.automation.ccf_kubeconfig:
+    api_url: "{{ ccf_settings.api_url }}"
+    project_id: "{{ ccf_cluster_project.project.id }}"
+    name: "{{ ccf_settings.prefix }}-kubeconfig"
+    dest: "{{ ccf_cluster_kubeconfig_path }}"
+    access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+    secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+    token: "{{ ccf_login.json.token | default(omit) }}"
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+  no_log: true

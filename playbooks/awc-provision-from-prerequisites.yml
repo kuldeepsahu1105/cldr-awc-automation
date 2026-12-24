@@ -1,0 +1,31 @@
+---
+- name: Validate optional CCF installation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate the CCF installation selection
+      ansible.builtin.assert:
+        that:
+          - awc_install_ccf | default(false) | string | lower in ['true', 'false']
+        fail_msg: Set awc_install_ccf to true or false.
+
+    - name: Block CCF installation without verified ingress controls
+      ansible.builtin.fail:
+        msg: >-
+          CCF installer apply is unavailable because its effective security-group ingress cannot be
+          verified before execution. Use an independently secured CCF installation.
+      when: awc_install_ccf | default(false) | bool
+
+- name: Check CCF installation prerequisites
+  ansible.builtin.import_playbook: ccf-installer-prerequisites.yml
+  when: awc_install_ccf | default(false) | bool
+
+- name: Install CCF using the supplied bootstrap configuration
+  ansible.builtin.import_playbook: ccf-installer.yml
+  vars:
+    ccf_operation: apply
+  when: awc_install_ccf | default(false) | bool
+
+- name: Provision CCF resources and AWC
+  ansible.builtin.import_playbook: awc-provision.yml

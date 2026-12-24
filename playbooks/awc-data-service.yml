@@ -1,0 +1,404 @@
+---
+- name: Manage AWC data-service deployments
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require a valid data-service action
+      ansible.builtin.assert:
+        that:
+          - awc_deployment_action | default('ensure') in ['ensure', 'list']
+        fail_msg: Data-service action must be ensure or list.
+
+    - name: Read environment file without executing it
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/read-env.py"
+          - "{{ lookup('env', 'AWC_ENV_FILE', default=playbook_dir ~ '/../config/awc.env') }}"
+      register: awc_env_file
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Require a valid environment file
+      ansible.builtin.assert:
+        that: [awc_env_file.rc | int == 0]
+        fail_msg: Environment file is unreadable or has invalid or duplicate settings.
+
+    - name: Load optional shared deployment configuration
+      ansible.builtin.include_vars:
+        file: "{{ source.AWC_BASE_CONFIG_FILE }}"
+      when: source.AWC_BASE_CONFIG_FILE | default('') | length > 0
+      vars:
+        source: "{{ awc_env_file.stdout | from_json }}"
+      no_log: true
+
+    - name: Load optional marketplace application configuration
+      ansible.builtin.include_vars:
+        file: "{{ source.AWC_APP_CONFIG_FILE }}"
+      when: source.AWC_APP_CONFIG_FILE | default('') | length > 0
+      vars:
+        source: "{{ awc_env_file.stdout | from_json }}"
+      no_log: true
+
+    - name: Resolve AWC settings
+      ansible.builtin.set_fact:
+        awc_settings:
+          api_url: "{{ lookup('env', 'AWC_API_URL', default=source.AWC_API_URL | default('https://console.' ~ (awc_dns_cluster_domain | default('')))) }}"
+          token: "{{ lookup('env', 'AWC_TOKEN', default=source.AWC_TOKEN | default('')) }}"
+          admin_username: "{{ lookup('env', 'AWC_ADMIN_USERNAME', default=source.AWC_ADMIN_USERNAME | default(awc_admin_username | default(awc_ldap_username | default('')))) }}"
+          admin_password: "{{ lookup('env', 'AWC_ADMIN_PASSWORD', default=source.AWC_ADMIN_PASSWORD | default(awc_admin_password | default(awc_ldap_password | default('')))) }}"
+          client_id: "{{ lookup('env', 'AWC_CLIENT_ID', default=source.AWC_CLIENT_ID | default('')) }}"
+          client_secret: "{{ lookup('env', 'AWC_CLIENT_SECRET', default=source.AWC_CLIENT_SECRET | default('')) }}"
+          ca_file: "{{ lookup('env', 'AWC_CA_FILE', default=source.AWC_CA_FILE | default('')) }}"
+          deployment_file: "{{ lookup('env', 'AWC_DEPLOYMENT_FILE', default=source.AWC_DEPLOYMENT_FILE | default('')) }}"
+          api_version: >-
+            {{ lookup('env', 'AWC_API_VERSION') if lookup('env', 'AWC_API_VERSION', default=undef()) is defined
+               else lookup('env', 'AWC_CONSOLE_API_VERSION') if lookup('env', 'AWC_CONSOLE_API_VERSION', default=undef()) is defined
+               else source.AWC_API_VERSION if 'AWC_API_VERSION' in source
+               else source.AWC_CONSOLE_API_VERSION | default('v1') }}
+      vars:
+        source: "{{ awc_env_file.stdout | from_json }}"
+      no_log: true
+
+    - name: Require deployment inputs
+      ansible.builtin.assert:
+        that:
+          - awc_settings.api_url is match('^https://[^/@?#\s]+/?$')
+          - awc_settings.api_version in ['v0', 'v1']
+          - (awc_settings.token | length > 0) or ((awc_settings.client_id | length > 0) and (awc_settings.client_secret | length > 0)) or ((awc_settings.admin_username | length > 0) and (awc_settings.admin_password | length > 0))
+          - awc_deployment_action | default('ensure') == 'list' or awc_settings.api_version == 'v0' or awc_settings.deployment_file | length > 0
+        fail_msg: Set AWC_API_URL and an AWC authentication method. Provide AWC_DEPLOYMENT_FILE for v1 requests.
+      no_log: true
+
+    - name: Require read-only prerequisite inputs before deployment
+      ansible.builtin.assert:
+        that:
+          - (awc_settings.token | length > 0) or ((awc_settings.client_id | length > 0) and (awc_settings.client_secret | length > 0))
+          - awc_workload_identity_kubeconfig_path | default(ccf_awc_kubeconfig_path | default('')) | length > 0
+          - awc_vault_test_secret_prefix | default('awc') is match('^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$')
+          - awc_identity_probe_member | default('admins') | length >= 3
+          - awc_identity_probe_type | default('group') in ['user', 'group']
+        fail_msg: >-
+          Deployment preflight requires an existing AWC token or client credentials, a readable kubeconfig for the
+          existing AWC Helm release, a valid Vault verification-secret prefix, and an existing identity-provider
+          user or group probe. Admin SSO is not used during preflight because it creates an access key.
+      when: awc_deployment_action | default('ensure') == 'ensure'
+      no_log: true
+
+    - name: Validate v0 cloud credential inputs
+      ansible.builtin.assert:
+        that:
+          - cloud_provider | default('') | length > 0
+          - awc_app_compute_infrastructure | default(existing_cloud_credential_name | default('')) | length > 0
+        fail_msg: Set cloud_provider and an existing AWC cloud credential name for v0 marketplace deployments.
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v0'
+
+    - name: Require platform storage configuration before deployment
+      ansible.builtin.assert:
+        that:
+          - awc_storage_service is defined
+          - awc_storage_service is mapping
+        fail_msg: Supply awc_storage_service in the protected deployment variables.
+      when: awc_deployment_action | default('ensure') == 'ensure'
+      no_log: true
+
+    - name: Inspect workload identity kubeconfig
+      ansible.builtin.stat:
+        path: "{{ awc_workload_identity_kubeconfig_path | default(ccf_awc_kubeconfig_path | default('')) }}"
+      register: awc_workload_identity_kubeconfig_stat
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Require readable workload identity kubeconfig
+      ansible.builtin.assert:
+        that:
+          - awc_workload_identity_kubeconfig_stat.stat.isreg | default(false)
+          - awc_workload_identity_kubeconfig_stat.stat.readable | default(false)
+        fail_msg: The existing AWC cluster kubeconfig must be a readable regular file for workload identity preflight.
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Inspect the existing AWC Helm release
+      kubernetes.core.helm_info:
+        kubeconfig: "{{ awc_workload_identity_kubeconfig_path | default(ccf_awc_kubeconfig_path | default('')) }}"
+        name: "{{ awc_workload_identity_release_name | default('anywhere-cloud') }}"
+        release_namespace: "{{ awc_workload_identity_namespace | default('awc-core') }}"
+        get_all_values: true
+      register: awc_workload_identity_release
+      changed_when: false
+      failed_when: false
+      when: awc_deployment_action | default('ensure') == 'ensure'
+      no_log: true
+
+    - name: Require AWC workload identity features on the existing release
+      ansible.builtin.assert:
+        that:
+          - awc_workload_identity_release.status.status | default('') | upper == 'DEPLOYED'
+          - (awc_workload_identity_release.status.release_values | default({})).get('features', {}) is mapping
+          - (awc_workload_identity_release.status.release_values | default({})).get('features', {}).get('workloadDelegation', false) | bool
+          - (awc_workload_identity_release.status.release_values | default({})).get('features', {}).get('childNamespaceDelegation', false) | bool
+          - (awc_workload_identity_release.status.release_values | default({})).get('features', {}).get('knoxTrustedIssuer', false) | bool
+        fail_msg: >-
+          Cannot verify an existing AWC release with features.workloadDelegation,
+          features.childNamespaceDelegation, and features.knoxTrustedIssuer enabled. Enable them through the
+          supported AWC installation workflow before deploying data services.
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_workload_identity_release.status is defined
+
+    - name: Require an existing AWC Helm release
+      ansible.builtin.assert:
+        that:
+          - awc_workload_identity_release.status is defined
+        fail_msg: >-
+          The existing AWC Helm release could not be inspected read-only. Verify the release name, namespace,
+          kubeconfig access, and Helm status before registering storage.
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Verify existing Vault and identity prerequisites without writes
+      cldr.automation.awc_deployment_prerequisites:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        vault_test_secret_prefix: "{{ awc_vault_test_secret_prefix | default('awc') }}"
+        identity_probe: "{{ awc_identity_probe_member | default('admins') }}"
+        identity_probe_type: "{{ awc_identity_probe_type | default('group') }}"
+        verify_vault: "{{ not (awc_vault_manage | default(false) | bool) }}"
+      when: awc_deployment_action | default('ensure') == 'ensure'
+      register: awc_prerequisite_result
+      no_log: true
+
+    - name: Read the AWC console certificate for v0 application configuration
+      community.crypto.get_certificate:
+        host: "{{ awc_settings.api_url | urlsplit('hostname') }}"
+        port: "{{ awc_settings.api_url | urlsplit('port') | default(443, true) | int }}"
+        ca_cert: "{{ awc_settings.ca_file | default(omit, true) }}"
+      register: awc_console_certificate
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v0'
+      no_log: true
+
+    - name: Encode the console certificate for v0 ACE configuration
+      ansible.builtin.set_fact:
+        awc_console_cert_base64: "{{ awc_console_certificate.cert | b64encode }}"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v0'
+      no_log: true
+
+    - name: Build the v0 marketplace request from application configuration
+      ansible.builtin.set_fact:
+        awc_v0_deployment:
+          cloudCredentialName: "{{ (cloud_provider | default('') | upper) ~ ' : ' ~ (awc_app_compute_infrastructure | default(existing_cloud_credential_name | default(''))) }}"
+          experienceName: "{{ awc_app_blueprint_name | default('') }}"
+          clusterName: "{{ awc_app_cluster_name | default('') }}"
+          cidr: "{{ awc_app_cidr | default('') }}"
+          hardwareTier: "{{ awc_app_hardware_tier | default('default') }}"
+          engineVersions: "{{ awc_app_engine_versions | default({}) }}"
+          aceInstanceInfo: "{{ awc_app_ace_instance_info | default({}) }}"
+          clusterConfig:
+            kubernetesVersion: "{{ awc_app_kubernetes_version | default('') }}"
+            bastionNode:
+              flavor: "{{ awc_app_bastion_flavor | default('') }}"
+              diskSize: "{{ awc_app_bastion_disk_size | default(0) | int }}"
+            masterNodeGroups: "{{ awc_app_master_nodegroups | default([]) }}"
+            workerNodeGroups: "{{ awc_app_worker_nodegroups | default([]) | selectattr('count', '>', 0) | list }}"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v0'
+      no_log: true
+
+    - name: Validate data-service role policy before integration writes
+      cldr.automation.awc_deployment_roles:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        deployment_name: preflight
+        blueprint_key: preflight
+        role_policy: "{{ awc_application_role_policy | default(omit) }}"
+        wait_timeout: "{{ awc_role_wait_timeout | default(300) | int }}"
+        poll_interval: "{{ awc_role_poll_interval | default(5) | int }}"
+        validate_only: true
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v1'
+
+    - name: Validate platform storage inputs without registering storage
+      cldr.automation.awc_storage_service:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        storage_service: "{{ awc_storage_service }}"
+        poll_interval: "{{ awc_storage_poll_interval | default(10) | int }}"
+        poll_timeout: "{{ awc_storage_poll_timeout | default(600) | int }}"
+      check_mode: true
+      changed_when: false
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Validate data-service deployment safely
+      block:
+        - name: Validate data-service deployment before integration writes
+          cldr.automation.awc_blueprint_deployment:
+            api_url: "{{ awc_settings.api_url }}"
+            token: "{{ awc_settings.token | default(omit, true) }}"
+            client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+            client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+            api_version: "{{ awc_settings.api_version }}"
+            ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+            action: ensure
+            deployment: "{{ awc_v0_deployment | default(omit) }}"
+            deployment_file: "{{ awc_settings.deployment_file | default(omit, true) }}"
+            sizing_blueprint_id: "{{ awc_sizing_blueprint_id | default(omit) }}"
+            return_request_fingerprint: true
+            app_name: "{{ awc_app_name | default(omit, true) }}"
+            app_id: "{{ awc_app_id | default(omit, true) }}"
+            app_version: "{{ awc_app_version | default(omit, true) }}"
+            poll_interval: "{{ awc_deployment_poll_interval | default(omit) }}"
+            poll_timeout: "{{ awc_deployment_poll_timeout | default(omit) }}"
+          check_mode: true
+          changed_when: false
+          register: awc_deployment_validation
+          no_log: true
+      rescue:
+        - name: Report deployment validation failure
+          ansible.builtin.fail:
+            msg: "{{ awc_deployment_validation.msg | default('Deployment validation failed.') }}"
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Show resolved data-service worker sizing
+      ansible.builtin.debug:
+        var: awc_deployment_validation.sizing_plan
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_deployment_validation.sizing_plan is defined
+
+    - name: Validate the requested Vault connection without writes
+      cldr.automation.awc_vault_backend:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        backend: "{{ awc_vault_backend }}"
+        test_secret_prefix: "{{ awc_vault_test_secret_prefix | default('awc') }}"
+        journal_path: "{{ awc_vault_journal_path | default(omit, true) }}"
+        initial_connect: "{{ awc_vault_initial_connect | default(false) }}"
+      check_mode: true
+      changed_when: false
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_vault_manage | default(false) | bool
+
+    - name: Connect or verify the requested Vault backend
+      cldr.automation.awc_vault_backend:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        backend: "{{ awc_vault_backend }}"
+        test_secret_prefix: "{{ awc_vault_test_secret_prefix | default('awc') }}"
+        journal_path: "{{ awc_vault_journal_path | default(omit, true) }}"
+        initial_connect: "{{ awc_vault_initial_connect | default(false) }}"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_vault_manage | default(false) | bool
+
+    - name: Register or resume AWC platform storage
+      cldr.automation.awc_storage_service:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        admin_username: "{{ awc_settings.admin_username | default(omit, true) }}"
+        admin_password: "{{ awc_settings.admin_password | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible automation key') }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        storage_service: "{{ awc_storage_service }}"
+        poll_interval: "{{ awc_storage_poll_interval | default(10) | int }}"
+        poll_timeout: "{{ awc_storage_poll_timeout | default(600) | int }}"
+      when: awc_deployment_action | default('ensure') == 'ensure'
+      register: awc_storage_result
+
+    - name: Show registered platform storage
+      ansible.builtin.debug:
+        msg:
+          - "{{ awc_storage_result.msg }}"
+          - "{{ awc_storage_result.storage_service }}"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_storage_result.storage_service is defined
+
+    - name: List or deploy AWC data services
+      cldr.automation.awc_blueprint_deployment:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        admin_username: "{{ awc_settings.admin_username | default(omit, true) }}"
+        admin_password: "{{ awc_settings.admin_password | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        api_version: "{{ awc_settings.api_version }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        action: "{{ awc_deployment_action | default('ensure') }}"
+        deployment: "{{ awc_v0_deployment | default(omit) }}"
+        deployment_file: "{{ awc_settings.deployment_file | default(omit, true) }}"
+        sizing_blueprint_id: "{{ awc_sizing_blueprint_id | default(omit) }}"
+        expected_request_fingerprint: >-
+          {{ awc_deployment_validation.request_fingerprint | default('')
+             if awc_settings.api_version == 'v1' and awc_deployment_action | default('ensure') == 'ensure'
+             else omit }}
+        app_name: "{{ awc_app_name | default(omit, true) }}"
+        app_id: "{{ awc_app_id | default(omit, true) }}"
+        app_version: "{{ awc_app_version | default(omit, true) }}"
+        poll_interval: "{{ awc_deployment_poll_interval | default(omit) }}"
+        poll_timeout: "{{ awc_deployment_poll_timeout | default(omit) }}"
+      register: awc_deployment_result
+
+    - name: Show AWC data-service deployments
+      ansible.builtin.debug:
+        var: awc_deployment_result.deployments
+      when: awc_deployment_result.deployments | default([]) | length > 0
+
+    - name: Show AWC deployment outcome
+      ansible.builtin.debug:
+        var: awc_deployment_result.msg
+      when: awc_deployment_action | default('ensure') == 'ensure'
+
+    - name: Reconcile identity roles after successful deployment
+      cldr.automation.awc_deployment_roles:
+        api_url: "{{ awc_settings.api_url }}"
+        token: "{{ awc_settings.token | default(omit, true) }}"
+        admin_username: "{{ awc_settings.admin_username | default(omit, true) }}"
+        admin_password: "{{ awc_settings.admin_password | default(omit, true) }}"
+        client_id: "{{ awc_settings.client_id | default(omit, true) }}"
+        client_secret: "{{ awc_settings.client_secret | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible automation key') }}"
+        ca_path: "{{ awc_settings.ca_file | default(omit, true) }}"
+        deployment_name: >-
+          {{ (awc_deployment_result.deployments | first).service_name |
+             default(awc_v0_deployment.experienceName | default(''), true) }}
+        blueprint_key: >-
+          {{ awc_app_name | default(
+               (awc_deployment_result.deployments | first).blueprint_name | default(''), true) }}
+        role_policy: "{{ awc_application_role_policy | default(omit) }}"
+        apply: true
+        wait_timeout: "{{ awc_role_wait_timeout | default(300) | int }}"
+        poll_interval: "{{ awc_role_poll_interval | default(5) | int }}"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_settings.api_version == 'v1'
+        - not ansible_check_mode
+      register: awc_role_result
+
+    - name: Show reconciled deployment roles
+      ansible.builtin.debug:
+        var: awc_role_result.deployment_role_inventory
+      when: awc_role_result is defined and awc_role_result.deployment_role_inventory is defined

@@ -1,0 +1,213 @@
+---
+- name: Read environment file without executing it
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ playbook_dir }}/../scripts/read-env.py"
+      - "{{ lookup('env', 'CCF_AUTOMATION_ENV_FILE', default=lookup('env', 'AWC_ENV_FILE', default=playbook_dir ~ '/../config/awc.env')) }}"
+  register: file_result
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Require a valid environment file
+  ansible.builtin.assert:
+    that:
+      - file_result.rc | int == 0
+    fail_msg: Environment file is unreadable or has invalid or duplicate settings.
+
+- name: Resolve CCF settings with environment overrides
+  ansible.builtin.set_fact:
+    ccf_settings: >-
+      {{ resolved | combine({'email': '', 'password': '',
+                             'access_key': awc_ccf_robot_credentials.access_key,
+                             'secret_key': awc_ccf_robot_credentials.secret_key}
+                            if awc_ccf_robot_credentials is defined and awc_use_robot_for_ccf | default(true) | bool else {}) }}
+  vars:
+    source: "{{ file_result.stdout | from_json }}"
+    resolved:
+      api_url: "{{ lookup('env', 'CCF_API_URL', default=source.CCF_API_URL | default('')) }}"
+      domain: "{{ lookup('env', 'CCF_DOMAIN', default=source.CCF_DOMAIN | default('')) }}"
+      prefix: "{{ lookup('env', 'PREFIX', default=source.PREFIX | default('')) }}"
+      organization: "{{ lookup('env', 'CCF_ORGANIZATION', default=source.CCF_ORGANIZATION | default('')) }}"
+      email: "{{ lookup('env', 'CCF_EMAIL', default=source.CCF_EMAIL | default('')) }}"
+      password: "{{ lookup('env', 'CCF_PASSWORD', default=source.CCF_PASSWORD | default('')) }}"
+      access_key: "{{ lookup('env', 'CCF_ACCESS_KEY', default=source.CCF_ACCESS_KEY | default('')) }}"
+      secret_key: "{{ lookup('env', 'CCF_SECRET_KEY', default=source.CCF_SECRET_KEY | default('')) }}"
+      ca_file: "{{ lookup('env', 'CCF_CA_FILE', default=source.CCF_CA_FILE | default('')) }}"
+      access_profile: "{{ lookup('env', 'CCF_ACCESS_PROFILE_NAME', default=source.CCF_ACCESS_PROFILE_NAME | default('')) }}"
+      ssh_user: "{{ lookup('env', 'CCF_SSH_USER', default=source.CCF_SSH_USER | default('awcadmin')) }}"
+      ssh_public_key: "{{ lookup('env', 'CCF_SSH_PUBLIC_KEY', default=source.CCF_SSH_PUBLIC_KEY | default('')) }}"
+      ssh_public_key_file: "{{ lookup('env', 'CCF_SSH_PUBLIC_KEY_FILE', default=source.CCF_SSH_PUBLIC_KEY_FILE | default('')) }}"
+      ssh_key_dir: "{{ lookup('env', 'CCF_SSH_KEY_DIR', default=source.CCF_SSH_KEY_DIR | default(lookup('env', 'HOME') ~ '/.local/share/cldr-awc-automation/ssh', true)) }}"
+      robot_name: "{{ lookup('env', 'CCF_ROBOT_NAME', default=source.CCF_ROBOT_NAME | default('')) }}"
+      robot_scopes: "{{ lookup('env', 'CCF_ROBOT_SCOPES', default=source.CCF_ROBOT_SCOPES | default('all', true)) }}"
+      robot_dir: "{{ lookup('env', 'CCF_ROBOT_CREDENTIAL_DIR', default=source.CCF_ROBOT_CREDENTIAL_DIR | default(lookup('env', 'HOME') ~ '/.local/share/cldr-awc-automation/credentials', true)) }}"
+      project_name: "{{ lookup('env', 'CCF_PROJECT_NAME', default=source.CCF_PROJECT_NAME | default('')) }}"
+      project_monitoring: "{{ lookup('env', 'CCF_PROJECT_MONITORING', default=source.CCF_PROJECT_MONITORING | default('')) | trim | lower }}"
+      cloud_credential_name: "{{ lookup('env', 'CCF_CLOUD_CREDENTIAL_NAME', default=source.CCF_CLOUD_CREDENTIAL_NAME | default('')) }}"
+      standalone_profile: "{{ lookup('env', 'CCF_STANDALONE_PROFILE_NAME', default=source.CCF_STANDALONE_PROFILE_NAME | default('')) }}"
+      catalog_name: "{{ lookup('env', 'CCF_CATALOG_NAME', default=source.CCF_CATALOG_NAME | default('')) }}"
+      catalog_description: "{{ lookup('env', 'CCF_CATALOG_DESCRIPTION', default=source.CCF_CATALOG_DESCRIPTION | default('')) }}"
+      repository_name: "{{ lookup('env', 'CCF_REPOSITORY_NAME', default=source.CCF_REPOSITORY_NAME | default('')) }}"
+      repository_url: "{{ lookup('env', 'CCF_REPOSITORY_URL', default=source.CCF_REPOSITORY_URL | default('')) }}"
+      repository_username: "{{ lookup('env', 'CCF_REPOSITORY_USERNAME', default=source.CCF_REPOSITORY_USERNAME | default('')) }}"
+      repository_password: "{{ lookup('env', 'CCF_REPOSITORY_PASSWORD', default=source.CCF_REPOSITORY_PASSWORD | default('')) }}"
+      catalog_app_name: "{{ lookup('env', 'CCF_CATALOG_APP_NAME', default=source.CCF_CATALOG_APP_NAME | default('anywhere-cloud', true)) }}"
+      catalog_app_version: "{{ lookup('env', 'CCF_CATALOG_APP_VERSION', default=source.CCF_CATALOG_APP_VERSION | default('')) }}"
+      project_id: "{{ lookup('env', 'CCF_PROJECT_ID', default=source.CCF_PROJECT_ID | default('')) }}"
+      catalog_app_id: "{{ lookup('env', 'CCF_CATALOG_APP_ID', default=source.CCF_CATALOG_APP_ID | default('')) }}"
+      app_name: "{{ lookup('env', 'CCF_APP_NAME', default=source.CCF_APP_NAME | default('anywhere-cloud', true)) }}"
+      app_namespace: "{{ lookup('env', 'CCF_APP_NAMESPACE', default=source.CCF_APP_NAMESPACE | default('awc-core', true)) }}"
+      app_auto_sync: "{{ lookup('env', 'CCF_APP_AUTO_SYNC', default=source.CCF_APP_AUTO_SYNC | default('')) | trim | lower }}"
+      app_values_file: "{{ lookup('env', 'CCF_APP_VALUES_FILE', default=source.CCF_APP_VALUES_FILE | default('')) }}"
+  no_log: true
+
+- name: Validate selected CCF workflow
+  ansible.builtin.assert:
+    that:
+      - ccf_validation_workflow | default('common') in ['common', 'access_profile', 'standalone_profile', 'project', 'robot', 'catalog']
+    fail_msg: Choose a valid CCF workflow for input validation.
+
+- name: Check common CCF inputs
+  ansible.builtin.set_fact:
+    ccf_settings_valid: >-
+      {{ ccf_settings.api_url is match('^https://[^/@?#\s]+/?$')
+         and ccf_settings.domain | trim | length > 0
+         and ((ccf_settings.email | length > 0 and ccf_settings.password | length > 0
+               and ccf_settings.access_key | length == 0 and ccf_settings.secret_key | length == 0)
+              or (ccf_settings.access_key | length > 0 and ccf_settings.secret_key | length > 0
+                  and ccf_settings.email | length == 0 and ccf_settings.password | length == 0)) }}
+  no_log: true
+
+- name: Require common CCF inputs
+  ansible.builtin.assert:
+    that: [ccf_settings_valid]
+    fail_msg: Set an HTTPS CCF_API_URL, CCF_DOMAIN, and exactly one complete credential pair.
+
+- name: Inspect CCF certificate authority file
+  ansible.builtin.stat:
+    path: "{{ ccf_settings.ca_file }}"
+    follow: true
+  register: ccf_ca_file_stat
+  when: ccf_settings.ca_file | length > 0
+
+- name: Require a readable CCF certificate authority file
+  ansible.builtin.assert:
+    that:
+      - ccf_ca_file_stat.stat.exists
+      - ccf_ca_file_stat.stat.isreg | default(false)
+      - ccf_ca_file_stat.stat.readable | default(false)
+    fail_msg: CCF_CA_FILE must refer to a readable PEM file on the controller.
+  when: ccf_settings.ca_file | length > 0
+
+- name: Validate the resource prefix
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.prefix | length == 0 or ccf_settings.prefix is match('^[a-z0-9][a-z0-9-]{2,8}[a-z0-9]$')
+    fail_msg: PREFIX must be 4-10 lowercase letters, digits or hyphens, beginning and ending with a letter or digit.
+  when: ccf_validation_workflow | default('common') != 'common'
+
+- name: Resolve access-profile name for validation
+  ansible.builtin.set_fact:
+    ccf_profile_name: "{{ ccf_settings.access_profile if ccf_settings.access_profile | length > 0 else (ccf_settings.prefix ~ '-awc-node-ssh' if ccf_settings.prefix | length > 0 else '') }}"
+  when: ccf_validation_workflow | default('common') == 'access_profile'
+  no_log: true
+
+- name: Validate access-profile input selection
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.prefix | length > 0 or ccf_settings.access_profile | length > 0
+      - ccf_profile_name | length >= 3
+      - ccf_profile_name | length <= 30
+      - ccf_settings.ssh_user is match('^[a-z_][a-z0-9_-]*[$]?$')
+      - ccf_settings.ssh_user | length >= 3
+      - ccf_settings.ssh_user | length <= 30
+      - ccf_settings.ssh_user | lower not in ['root', 'ubuntu']
+    fail_msg: Set PREFIX or CCF_ACCESS_PROFILE_NAME and a valid CCF_SSH_USER other than root or ubuntu.
+  when: ccf_validation_workflow | default('common') == 'access_profile'
+
+- name: Resolve standalone-profile name for validation
+  ansible.builtin.set_fact:
+    ccf_standalone_name: >-
+      {{ ccf_settings.standalone_profile if ccf_settings.standalone_profile | length > 0 else
+         (ccf_settings.prefix ~ '-shared-vm' if ccf_settings.prefix is match('^[a-z]') else 'awc-' ~ ccf_settings.prefix ~ '-vm') }}
+  when: ccf_validation_workflow | default('common') == 'standalone_profile'
+  no_log: true
+
+- name: Validate standalone-profile input selection
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.prefix | length > 0 or ccf_settings.standalone_profile | length > 0
+      - ccf_standalone_name | length >= 3
+      - ccf_standalone_name | length <= 30
+      - ccf_standalone_name is match('^[a-zA-Z](?!.*--)[a-zA-Z0-9-]*[a-zA-Z0-9]$')
+    fail_msg: Set PREFIX or CCF_STANDALONE_PROFILE_NAME.
+  when: ccf_validation_workflow | default('common') == 'standalone_profile'
+
+- name: Resolve project and access-profile names for validation
+  ansible.builtin.set_fact:
+    ccf_project_name: >-
+      {{ ccf_settings.project_name if ccf_settings.project_name | length > 0 else
+         (ccf_settings.prefix ~ '-awc' if ccf_settings.prefix is match('^[a-z]') else 'awc-' ~ ccf_settings.prefix) }}
+    ccf_profile_name: "{{ ccf_settings.access_profile if ccf_settings.access_profile | length > 0 else ccf_settings.prefix ~ '-awc-node-ssh' }}"
+  when: ccf_validation_workflow | default('common') == 'project'
+  no_log: true
+
+- name: Validate project input selection
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.prefix | length > 0 or ccf_settings.project_name | length > 0
+      - ccf_settings.prefix | length > 0 or ccf_settings.access_profile | length > 0
+      - ccf_project_name | length >= 3
+      - ccf_project_name | length <= 30
+      - ccf_project_name is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
+      - ccf_settings.cloud_credential_name | trim | length > 0
+      - ccf_settings.project_monitoring in ['', 'true', 'false']
+    fail_msg: Set valid project and access-profile names, CCF_CLOUD_CREDENTIAL_NAME, and optionally CCF_PROJECT_MONITORING as true or false.
+  when: ccf_validation_workflow | default('common') == 'project'
+
+- name: Resolve CCF catalog name
+  ansible.builtin.set_fact:
+    ccf_catalog_name: >-
+      {{ ccf_settings.catalog_name if ccf_settings.catalog_name | length > 0 else
+         (ccf_settings.prefix ~ '-catalog' if ccf_settings.prefix is match('^[a-z]') else
+          ('awc-' ~ ccf_settings.prefix ~ '-catalog' if ccf_settings.prefix | length > 0 else '')) }}
+  when: ccf_validation_workflow | default('common') == 'catalog'
+  no_log: true
+
+- name: Validate CCF catalog settings
+  ansible.builtin.assert:
+    that:
+      - ccf_catalog_name | length >= 3
+      - ccf_catalog_name | length <= 30
+      - ccf_catalog_name is match('^[a-zA-Z](?!.*--)[a-zA-Z0-9-]*[a-zA-Z0-9]$')
+      - ccf_settings.catalog_description | length == 0 or ccf_settings.catalog_description | length >= 3
+      - ccf_settings.catalog_description | length <= 1000
+    fail_msg: Set a valid CCF_CATALOG_NAME or PREFIX and an optional catalog description of 3-1000 characters.
+  when: ccf_validation_workflow | default('common') == 'catalog'
+
+- name: Resolve robot-name base for validation
+  ansible.builtin.set_fact:
+    ccf_robot_base: "{{ ccf_settings.prefix if ccf_settings.prefix | length > 0 else (ccf_settings.domain | lower | regex_replace('[^a-z0-9-]+', '-') | regex_replace('(^-+|-+$)', '')) }}"
+  when: ccf_validation_workflow | default('common') == 'robot'
+  no_log: true
+
+- name: Resolve robot name for validation
+  ansible.builtin.set_fact:
+    ccf_robot_name: "{{ ccf_settings.robot_name if ccf_settings.robot_name | length > 0 else (ccf_robot_base ~ '-awc-robot' if ccf_robot_base is match('^[a-z]') else 'awc-' ~ ccf_robot_base ~ '-robot') }}"
+  when: ccf_validation_workflow | default('common') == 'robot'
+  no_log: true
+
+- name: Validate robot-account input selection
+  ansible.builtin.assert:
+    that:
+      - ccf_settings.email | length > 0
+      - ccf_robot_base | length > 0 or ccf_settings.robot_name | length > 0
+      - ccf_robot_name | length >= 3
+      - ccf_robot_name | length <= 30
+      - ccf_robot_name is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
+      - ccf_settings.robot_dir is match('^/[^/].*')
+      - ccf_settings.robot_scopes | length > 0
+    fail_msg: Robot-account management requires CCF user credentials, a valid name, an absolute credential directory, and nonempty scopes.
+  when: ccf_validation_workflow | default('common') == 'robot'

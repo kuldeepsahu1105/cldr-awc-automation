@@ -1,0 +1,13 @@
+---
+# Use stable, non-secret identifiers; do not put credentials in this file.
+manifest_origin: https://ccf.example.com
+manifest_scope: organization:12
+manifest_environment: project:34
+manifest_files:
+  ssh_private_key: /home/example/.local/share/cldr-awc-automation/ssh/id_ed25519
+  shared_inventory: /home/example/.local/share/cldr-awc-automation/inventory/shared.yml
+manifest_credential_files:
+  robot_credentials: /home/example/.local/share/cldr-awc-automation/credentials/robot.json
+manifest_urls:
+  awc_console: https://console.example.com
+  keycloak: https://keycloak.example.com

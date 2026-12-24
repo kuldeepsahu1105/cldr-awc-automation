@@ -8,38 +8,16 @@
         that: [not ansible_check_mode]
         fail_msg: Check mode is not supported for robot-account creation.
 
-    - name: Load CCF authentication
-      ansible.builtin.import_tasks: tasks/ccf-auth.yml
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: robot
 
-    - name: Require user credentials for robot-account management
-      ansible.builtin.assert:
-        that: [ccf_settings.email | length > 0]
-        fail_msg: Robot-account management requires CCF email and password.
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
 
     - name: Resolve CCF identity
-      ansible.builtin.import_tasks: tasks/ccf-identity.yml
-
-    - name: Resolve robot-name base
-      ansible.builtin.set_fact:
-        ccf_robot_base: "{{ ccf_settings.prefix if ccf_settings.prefix | length > 0 else (ccf_settings.domain | lower | regex_replace('[^a-z0-9-]+', '-') | regex_replace('(^-+|-+$)', '')) }}"
-      no_log: true
-
-    - name: Resolve robot name
-      ansible.builtin.set_fact:
-        ccf_robot_name: "{{ ccf_settings.robot_name if ccf_settings.robot_name | length > 0 else (ccf_robot_base ~ '-awc-robot' if ccf_robot_base is match('^[a-z]') else 'awc-' ~ ccf_robot_base ~ '-robot') }}"
-      no_log: true
-
-    - name: Validate robot-account configuration
-      ansible.builtin.assert:
-        that:
-          - ccf_settings.prefix | length == 0 or ccf_settings.prefix is match('^[a-z0-9][a-z0-9-]{2,8}[a-z0-9]$')
-          - ccf_robot_base | length > 0 or ccf_settings.robot_name | length > 0
-          - ccf_robot_name | length >= 3
-          - ccf_robot_name | length <= 30
-          - ccf_robot_name is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
-          - ccf_settings.robot_dir is match('^/[^/].*')
-          - ccf_settings.robot_scopes | length > 0
-        fail_msg: Set a valid PREFIX or CCF_ROBOT_NAME, an absolute private credential directory, and robot scopes.
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
 
     - name: Check robot credential directory
       ansible.builtin.stat:
@@ -61,11 +39,13 @@
       when: not ccf_robot_dir_stat.stat.exists
 
     - name: Inspect locally saved robot credentials
-      ccf_robot_store:
+      cldr.automation.ccf_robot_store:
         operation: inspect
         directory: "{{ ccf_settings.robot_dir }}"
         name: "{{ ccf_robot_name }}"
         organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
       register: ccf_robot_store_state
       no_log: true
       ignore_errors: true
@@ -81,7 +61,7 @@
         fail_msg: A robot creation is pending. Inspect CCF and the local credential directory before manually resolving the pending file.
 
     - name: Discover existing robot accounts
-      ansible.builtin.import_tasks: tasks/ccf-robot-discover.yml
+      ansible.builtin.import_tasks: tasks/ccf-discover-robot.yml
 
     - name: Require consistent local and remote robot state
       ansible.builtin.assert:
@@ -138,7 +118,7 @@
           {{ ccf_robot_matches[0].isActive | default(false) is sameas true
              and ccf_robot_matches[0].accessKey | default('') | length > 0
              and ccf_robot_matches[0].scopes | default([]) | sort == ccf_robot_requested_scopes
-             and ccf_robot_store_state.credentials.api_url | default('') == (ccf_settings.api_url | regex_replace('/$', ''))
+             and ccf_robot_store_state.target_verified | default(false) | bool
              and ccf_robot_store_state.credentials.domain_id | default(0) | int == ccf_domain_id | int
              and ccf_robot_store_state.credentials.organization_id | default(0) | int == ccf_organization_id | int
              and ccf_robot_store_state.credentials.name | default('') == ccf_robot_name
@@ -184,11 +164,13 @@
       when: ccf_robot_matches | length == 0
 
     - name: Reserve local robot credential storage
-      ccf_robot_store:
+      cldr.automation.ccf_robot_store:
         operation: reserve
         directory: "{{ ccf_settings.robot_dir }}"
         name: "{{ ccf_robot_name }}"
         organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
       no_log: true
       register: ccf_robot_reservation
       ignore_errors: true
@@ -236,11 +218,13 @@
       when: ccf_robot_matches | length == 0
 
     - name: Save one-time robot credentials
-      ccf_robot_store:
+      cldr.automation.ccf_robot_store:
         operation: save
         directory: "{{ ccf_settings.robot_dir }}"
         name: "{{ ccf_robot_name }}"
         organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
         credentials:
           name: "{{ ccf_robot_name }}"
           api_url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}"
@@ -261,7 +245,7 @@
       when: ccf_robot_matches | length == 0
 
     - name: Verify the newly created robot account
-      ansible.builtin.include_tasks: tasks/ccf-robot-discover.yml
+      ansible.builtin.include_tasks: tasks/ccf-discover-robot.yml
       when: ccf_robot_create is changed
 
     - name: Check the created robot against the saved key and scopes
@@ -281,11 +265,13 @@
       when: ccf_robot_create is changed
 
     - name: Release robot creation reservation
-      ccf_robot_store:
+      cldr.automation.ccf_robot_store:
         operation: release
         directory: "{{ ccf_settings.robot_dir }}"
         name: "{{ ccf_robot_name }}"
         organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
       no_log: true
       register: ccf_robot_release
       ignore_errors: true

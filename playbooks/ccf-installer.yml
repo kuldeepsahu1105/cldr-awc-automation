@@ -1,0 +1,72 @@
+---
+- name: Run the CCF installer on the controller
+  hosts: localhost
+  gather_facts: false
+  vars:
+    docker_args: >-
+      {{ ['docker', 'run', '--rm', '-i', '--network', ccf_docker_network | default('host'),
+          '--mount', 'type=bind,src=' ~ ccf_config_dir ~ ',dst=/config']
+         + (['--platform', ccf_docker_platform] if ccf_docker_platform | default('') | length > 0 else [])
+         + (['--mount', 'type=bind,src=' ~ ccf_kubeconfig ~ ',dst=/root/.kube/config,readonly']
+            if ccf_kubeconfig | default('') | length > 0 else [])
+         + [ccf_install_image] }}
+  tasks:
+    - name: Validate requested installer operation
+      ansible.builtin.assert:
+        that:
+          - ccf_operation in ['validate', 'plan', 'apply', 'status']
+          - ccf_stack | default('cdk') == 'cdk'
+          - ccf_stages | default([]) is sequence
+          - ccf_stages | default([]) is not string
+          - ccf_stages | default([]) | length == 0
+          - ccf_installer_phase | default('provision-infra') in
+            ['provision-infra', 'bootstrap-hosts', 'install-kubernetes', 'scale-workers',
+             'prepare', 'license', 'secrets', 'node-pools', 'cluster-vars', 'cluster-secrets',
+             'bootstrap-flux', 'wait-flux', 'configure-monitoring', 'wait-cert-manager',
+             'vault-init', 'vault-unseal', 'vault-configure', 'vault', 'all']
+        fail_msg: Unsupported installer operation, stack, stage selection or preview phase.
+
+    - name: Show selected CCF installer
+      ansible.builtin.debug:
+        msg:
+          - "Installer image: {{ ccf_install_image | default('not configured') }}"
+          - >-
+            Installer version: {{ image_component.split(':', 1)[1]
+              if ':' in image_component else 'not specified' }}
+      vars:
+        image_component: "{{ (ccf_install_image | default('')).split('@')[0].split('/')[-1] }}"
+
+    - name: Block installer apply without verified ingress controls
+      ansible.builtin.fail:
+        msg: >-
+          CCF installer apply is unavailable: its effective security-group ingress cannot be verified
+          before execution. Use an independently secured installation until a verifiable plan is supported.
+      when: ccf_operation == 'apply'
+
+    - name: Reject unsupported installer commands
+      ansible.builtin.fail:
+        msg: >-
+          The supported installer interface does not provide a standalone
+          {{ ccf_operation }} command. Use preflight for local prerequisite checks
+          or plan for an installer command preview.
+      when: ccf_operation in ['validate', 'status']
+
+    - name: Explain installer preview limitations
+      ansible.builtin.debug:
+        msg: >-
+          This is the installer's {{ ccf_installer_phase | default('provision-infra') }}
+          dry run, not a saved Terraform plan or a verification of security-group ingress.
+      when: ccf_operation == 'plan'
+
+    - name: Preview installer commands
+      ansible.builtin.command:
+        argv: >-
+          {{ docker_args
+             + ['--phase', ccf_installer_phase | default('provision-infra'), '--dry-run', '--non-interactive'] }}
+      register: installer
+      changed_when: false
+      when: ccf_operation == 'plan'
+
+    - name: Show installer output
+      ansible.builtin.debug:
+        msg: "{{ installer.stdout_lines }}"

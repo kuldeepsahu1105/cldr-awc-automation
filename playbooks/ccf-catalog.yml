@@ -1,0 +1,50 @@
+---
+- name: Manage CCF catalogs
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require a valid catalog action
+      ansible.builtin.assert:
+        that:
+          - ccf_catalog_action | default('ensure') in ['ensure', 'list']
+        fail_msg: Catalog action must be ensure or list.
+
+    - name: Reject check mode for catalog changes
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for catalog changes.
+      when: ccf_catalog_action | default('ensure') == 'ensure'
+
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: "{{ 'catalog' if ccf_catalog_action | default('ensure') == 'ensure' else 'common' }}"
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: List or configure CCF catalogs
+      cldr.automation.ccf_catalog:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        action: "{{ ccf_catalog_action | default('ensure') }}"
+        name: "{{ ccf_catalog_name if ccf_catalog_action | default('ensure') == 'ensure' else omit }}"
+        description: "{{ ccf_settings.catalog_description if ccf_settings.catalog_description | length > 0 else omit }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_catalog_result
+
+    - name: Show CCF catalogs
+      ansible.builtin.debug:
+        var: ccf_catalog_result.catalogs
+      when: ccf_catalog_action | default('ensure') == 'list'
+
+    - name: Report the configured CCF catalog
+      ansible.builtin.debug:
+        msg: "CCF catalog {{ ccf_catalog_result.name }} (ID {{ ccf_catalog_result.catalog_id }}) is configured in organization {{ ccf_organization_name }}."
+      when: ccf_catalog_action | default('ensure') == 'ensure'

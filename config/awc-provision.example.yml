@@ -1,0 +1,59 @@
+---
+# Select the installation path and credentials used for CCF resource operations.
+awc_deployment_method: catalog # catalog or helm
+awc_resource_auth: robot # robot or admin
+awc_cloud_credential_action: reuse # reuse, or ensure during admin bootstrap
+
+# Required for a new access profile; use networks appropriate for your environment.
+# Existing profiles are always checked for unrestricted or unverifiable entries.
+ccf_access_allowed_hosts:
+  - cidr: 192.0.2.0/24
+    description: Example operator network
+
+# Supply the catalog or Helm inputs separately; see awc-catalog.example.yml
+# or awc-helm.example.yml. AWC_ENV_FILE contains the CCF connection settings.
+#
+# awc-bootstrap.yml creates or reuses the robot using domain-admin credentials
+# and stores its keys in the protected robot store. Cloud credentials are
+# reused by default for any supported provider. Set ensure to create or
+# reuse a supported cloud credential during the admin bootstrap, and select
+# ccf_cloud_provider and its settings as described in the CCF resource guide.
+# awc-provision-resources.yml runs the resource and installation steps using
+# the selected authentication. The AWC application itself always needs robot
+# credentials; with admin resource authentication, supply them using Vault,
+# here or through the selected installer example's robot credential settings:
+#
+# awc_ccf_robot_credentials:
+#   access_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+#   secret_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+#
+# awc-provision.yml composes both stages and passes newly created robot
+# credentials in memory. A preconfigured robot pair skips robot creation.
+# With only robot credentials, the cloud credential must already exist.
+#
+# Before cluster provisioning, resource orchestration creates or reuses the CCF
+# DNS credential and certificate profile. Supply their settings and the CCF
+# cluster flavor, sizing, network and kubeconfig settings through protected
+# vars/configuration. DNS defaults to provider-agnostic lookup; set
+# ccf_dns_credential_action: ensure to create or reuse a supported DNS credential.
+# DNS and certificate providers are independent of the cluster's cloud provider.
+# See the CCF resource and cluster playbooks for inputs.
+ccf_dns_credential_action: lookup
+ccf_dns_credential_name: example-dns
+ccf_dns_credential_domain: example.com
+ccf_certificate_name: example-cert
+ccf_certificate_issuer: letsencrypt
+ccf_certificate_acme_email: ops@example.test
+ccf_certificate_acme_server: production # set staging only with staging CA roots
+ccf_certificate_trust_bundle:
+  - name: approved-issuer-roots
+    pem_bundle: "{{ lookup('ansible.builtin.file', '/secure/path/approved-ca-bundle.pem') }}"
+# If using another issuer, adjust or remove the ACME settings and bundle.
+ccf_project_dns_enabled: true
+ccf_project_cert_trust_enabled: false
+# Replace with flavors available on the selected provider. For the AWS
+# reference AWC project-cluster sizing, see config/aws-awc-sizing.example.yml.
+ccf_cluster_master_flavor: example-master-flavor
+ccf_cluster_worker_flavor: example-worker-flavor
+ccf_cluster_bastion_flavor: example-bastion-flavor
+ccf_cluster_kubeconfig_path: /secure/path/kubeconfig

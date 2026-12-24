@@ -1,0 +1,77 @@
+---
+- name: Provision shared-service project and VMs
+  ansible.builtin.import_playbook: provision-shared-services.yml
+
+- name: Prepare shared identity hosts
+  hosts: idp_grp
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Wait for SSH on identity hosts
+      ansible.builtin.wait_for_connection:
+        timeout: "{{ shared_ssh_wait_timeout | default(600) }}"
+
+    - name: Gather identity host facts
+      ansible.builtin.setup:
+
+    - name: Require a supported identity host distribution
+      ansible.builtin.assert:
+        that:
+          - ansible_os_family in ['Debian', 'RedHat']
+        fail_msg: Identity hosts must use a supported Debian or RedHat family distribution.
+
+    - name: Install Docker and its Python HTTP dependency
+      ansible.builtin.package:
+        name:
+          - "{{ shared_docker_package | default('docker.io' if ansible_os_family == 'Debian' else 'docker') }}"
+          - "{{ shared_requests_package | default('python3-requests') }}"
+        state: present
+      when: shared_manage_docker | default(true) | bool
+
+    - name: Enable the Docker service
+      ansible.builtin.service:
+        name: "{{ shared_docker_service | default('docker') }}"
+        state: started
+        enabled: true
+      when: shared_manage_docker | default(true) | bool
+
+    - name: Verify the Docker engine
+      ansible.builtin.command: docker info
+      changed_when: false
+
+- name: Wait for shared NFS hosts
+  hosts: nfs_grp
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Wait for SSH on NFS hosts
+      ansible.builtin.wait_for_connection:
+        timeout: "{{ shared_ssh_wait_timeout | default(600) }}"
+
+- name: Configure shared identity services
+  ansible.builtin.import_playbook: shared-identity.yml
+
+- name: Configure shared NFS storage
+  ansible.builtin.import_playbook: shared-nfs.yml
+
+- name: Record shared-service endpoints
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Save configured shared-service endpoints
+      cldr.automation.deployment_manifest:
+        origin: "{{ ccf_settings.api_url }}"
+        scope: "organization:{{ ccf_organization_id }}"
+        environment: "project:{{ shared_project.project.id }}"
+        urls: >-
+          {{ ({'keycloak': 'https://' ~ shared_keycloak_hostname}
+              if shared_keycloak_enabled | default(true) | bool and shared_keycloak_hostname is defined else {})
+             | combine({'ldap_ui': 'https://' ~ shared_ldap_hostname}
+                       if shared_ldap_enabled | default(true) | bool and shared_ldap_hostname is defined else {}) }}
+      register: shared_deployment_manifest
+
+    - name: Report the shared-service manifest location
+      ansible.builtin.debug:
+        msg: "Shared-service manifest saved to {{ shared_deployment_manifest.path }}."

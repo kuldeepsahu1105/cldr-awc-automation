@@ -1,0 +1,23 @@
+---
+- name: Connect an existing Vault backend to AWC
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Connect or verify the AWC Vault backend
+      cldr.automation.awc_vault_backend:
+        api_url: "{{ awc_api_url }}"
+        token: "{{ awc_token | default(omit, true) }}"
+        client_id: "{{ awc_client_id | default(omit, true) }}"
+        client_secret: "{{ awc_client_secret | default(omit, true) }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+        backend: "{{ awc_vault_backend }}"
+        test_secret_prefix: "{{ awc_vault_test_secret_prefix }}"
+        journal_path: "{{ awc_vault_journal_path | default(omit, true) }}"
+        initial_connect: "{{ awc_vault_initial_connect | default(false) }}"
+        recovery: "{{ awc_vault_recovery | default('none') }}"
+      register: awc_vault_result
+
+    - name: Show Vault connection outcome
+      ansible.builtin.debug:
+        msg: "{{ awc_vault_result.msg }}"

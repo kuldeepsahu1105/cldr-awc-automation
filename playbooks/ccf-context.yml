@@ -3,11 +3,16 @@
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: Load CCF authentication
-      ansible.builtin.import_tasks: tasks/ccf-auth.yml
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: common
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
 
     - name: Resolve CCF identity
-      ansible.builtin.import_tasks: tasks/ccf-identity.yml
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
 
     - name: Show selected CCF context
       ansible.builtin.debug:

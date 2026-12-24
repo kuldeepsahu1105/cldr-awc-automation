@@ -1,0 +1,296 @@
+---
+# Remove AWC-managed experience clusters before running this playbook.
+# Shared catalogs, credentials, profiles, and local kubeconfig files remain.
+- name: Remove a catalog-managed AWC project
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    awc_release_name: anywhere-cloud
+    awc_namespace: awc-core
+    awc_teardown_retries: 120
+    awc_teardown_poll_interval: 15
+    awc_teardown_continue_on_uninstall_failure: false
+  tasks:
+    - name: Require an explicitly confirmed teardown target
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ccf_awc_project_name | default('') is string
+          - ccf_awc_project_name | default('') | trim | length > 0
+          - ccf_awc_project_name == ccf_awc_project_name | trim
+          - awc_teardown_confirm_project | default('') == ccf_awc_project_name
+          - awc_release_name is string
+          - awc_release_name | trim | length > 0
+          - awc_release_name == awc_release_name | trim
+          - awc_namespace is string
+          - awc_namespace | trim | length > 0
+          - awc_namespace == awc_namespace | trim
+          - awc_teardown_retries | string is match('^[1-9][0-9]*$')
+          - awc_teardown_retries | int <= 1000
+          - awc_teardown_poll_interval | string is match('^[1-9][0-9]*$')
+          - awc_teardown_poll_interval | int <= 3600
+          - awc_teardown_continue_on_uninstall_failure | string | lower in ['true', 'false']
+        fail_msg: >-
+          Teardown permanently removes the project and every server. Supply the exact
+          project name as both ccf_awc_project_name and awc_teardown_confirm_project.
+          Check mode is unsupported; polling settings must be positive integers.
+
+    - name: Load CCF settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: List CCF projects
+      cldr.automation.ccf_project:
+        api_url: "{{ ccf_settings.api_url }}"
+        action: list
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_teardown_projects
+
+    - name: Select the exact project in the selected organization
+      ansible.builtin.set_fact:
+        awc_teardown_matches: >-
+          {{ awc_teardown_projects.projects | selectattr('name', 'equalto', ccf_awc_project_name)
+             | selectattr('organization_id', 'equalto', ccf_organization_id | int) | list }}
+
+    - name: Reject ambiguous project names
+      ansible.builtin.assert:
+        that: [awc_teardown_matches | length <= 1]
+        fail_msg: Multiple projects have the requested name; refusing teardown.
+
+    - name: Remove the selected project
+      when: awc_teardown_matches | length == 1
+      block:
+        - name: Validate the selected project ID
+          ansible.builtin.assert:
+            that:
+              - awc_teardown_matches[0].id | string is match('^[1-9][0-9]*$')
+            fail_msg: The selected project has an invalid ID; refusing teardown.
+
+        - name: List installed catalog applications
+          cldr.automation.ccf_project_app:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_apps
+
+        - name: Select the AWC application
+          ansible.builtin.set_fact:
+            awc_teardown_instances: >-
+              {{ awc_teardown_apps.applications | selectattr('name', 'equalto', awc_release_name)
+                 | selectattr('namespace', 'equalto', awc_namespace) | list }}
+            awc_teardown_uninstall_unverified: false
+
+        - name: Refuse to remove other applications
+          ansible.builtin.assert:
+            that:
+              - awc_teardown_instances | length <= 1
+              - awc_teardown_instances | length == awc_teardown_apps.applications | length
+              - awc_teardown_instances | length == 0 or awc_teardown_instances[0].id | string is match('^[1-9][0-9]*$')
+              - awc_teardown_instances | length == 0 or awc_teardown_instances[0].catalog_app_id | string is match('^[1-9][0-9]*$')
+            fail_msg: Project must contain at most one matching AWC application and no other catalog applications.
+
+        - name: List project servers
+          cldr.automation.ccf_project_nodes_delete:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            project_name: "{{ ccf_awc_project_name }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_nodes
+
+        - name: Show servers requiring explicit ownership confirmation
+          ansible.builtin.debug:
+            var: awc_teardown_nodes.nodes
+          when: awc_teardown_nodes.nodes | length > 0
+
+        - name: Require confirmation of every server ID
+          ansible.builtin.assert:
+            that:
+              - awc_teardown_confirm_node_ids | default([]) is sequence
+              - awc_teardown_confirm_node_ids | default([]) is not string
+              - awc_teardown_confirm_node_ids | default([]) is not mapping
+              - >-
+                awc_teardown_confirm_node_ids | default([]) | map('string') | sort ==
+                awc_teardown_nodes.nodes | map(attribute='id') | map('string') | sort
+            fail_msg: >-
+              Inspect the server list and independently confirm ownership of every
+              listed server. Set awc_teardown_confirm_node_ids to the exact list of
+              server IDs before retrying; all project servers will be deleted.
+          when: awc_teardown_nodes.nodes | length > 0
+
+        - name: Uninstall AWC before removing servers
+          when: awc_teardown_instances | length > 0
+          block:
+            - name: Uninstall the selected AWC application
+              cldr.automation.ccf_project_app:
+                api_url: "{{ ccf_settings.api_url }}"
+                organization_id: "{{ ccf_organization_id | int }}"
+                project_id: "{{ awc_teardown_matches[0].id | int }}"
+                action: uninstall
+                project_app_id: "{{ awc_teardown_instances[0].id | int }}"
+                name: "{{ awc_release_name }}"
+                namespace: "{{ awc_namespace }}"
+                catalog_app_id: "{{ awc_teardown_instances[0].catalog_app_id | int }}"
+                uninstall_retries: "{{ awc_teardown_retries | int }}"
+                uninstall_delay: "{{ awc_teardown_poll_interval | int }}"
+                access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+                secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+                token: "{{ ccf_login.json.token | default(omit) }}"
+                ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          rescue:
+            - name: Stop if uninstall was not verified
+              ansible.builtin.fail:
+                msg: >-
+                  AWC uninstall failed or its removal could not be verified. Inspect
+                  the project before retrying. Set
+                  awc_teardown_continue_on_uninstall_failure=true only to explicitly
+                  accept proceeding without verified removal.
+              when: not (awc_teardown_continue_on_uninstall_failure | bool)
+
+            - name: Warn before continuing without verified uninstall
+              ansible.builtin.debug:
+                msg: "WARNING: proceeding without verified AWC removal; uninstall cleanup may be incomplete."
+
+            - name: Record the explicitly accepted uninstall failure
+              ansible.builtin.set_fact:
+                awc_teardown_uninstall_unverified: true
+
+        - name: Recheck catalog applications before deleting servers
+          cldr.automation.ccf_project_app:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_final_apps
+
+        - name: Refuse unexpected or duplicate applications
+          ansible.builtin.assert:
+            that:
+              - awc_teardown_final_apps.applications | length <= 1
+              - >-
+                awc_teardown_final_apps.applications | length == 0 or
+                (awc_teardown_uninstall_unverified | bool and
+                 awc_teardown_final_apps.applications | map(attribute='name') | list == [awc_release_name] and
+                 awc_teardown_final_apps.applications | map(attribute='namespace') | list == [awc_namespace] and
+                 awc_teardown_final_apps.applications | map(attribute='id') | map('string') | list ==
+                 [awc_teardown_instances[0].id | string])
+            fail_msg: Application inventory changed or AWC is still installed; refusing server deletion.
+
+        - name: Prepare confirmed server identities
+          ansible.builtin.set_fact:
+            awc_teardown_owned_nodes: "{{ awc_teardown_owned_nodes | default([]) + [{'id': item.id, 'name': item.name}] }}"
+          loop: "{{ awc_teardown_nodes.nodes }}"
+          loop_control:
+            label: "{{ item.name }} ({{ item.id }})"
+
+        - name: Delete the confirmed project servers
+          cldr.automation.ccf_project_nodes_delete:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            project_name: "{{ ccf_awc_project_name }}"
+            action: delete
+            nodes: "{{ awc_teardown_owned_nodes }}"
+            ownership_confirmed: true
+            retries: "{{ awc_teardown_retries | int }}"
+            delay: "{{ awc_teardown_poll_interval | int }}"
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          when: awc_teardown_nodes.nodes | length > 0
+
+        - name: Verify the project has no remaining servers
+          cldr.automation.ccf_project_nodes_delete:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            project_name: "{{ ccf_awc_project_name }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_remaining_nodes
+
+        - name: Refuse to delete a project with remaining servers
+          ansible.builtin.assert:
+            that: [awc_teardown_remaining_nodes.nodes | length == 0]
+            fail_msg: Project servers remain or were added during teardown; inspect the project before retrying.
+
+        - name: Wait for the exact project to become ready
+          cldr.automation.ccf_project:
+            api_url: "{{ ccf_settings.api_url }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_ready_projects
+          vars:
+            awc_teardown_ready_by_id: >-
+              {{ awc_teardown_ready_projects.projects | selectattr('id', 'equalto', awc_teardown_matches[0].id) | list }}
+            awc_teardown_ready_by_name: >-
+              {{ awc_teardown_ready_projects.projects | selectattr('name', 'equalto', ccf_awc_project_name)
+                 | selectattr('organization_id', 'equalto', ccf_organization_id | int) | list }}
+          until: >-
+            awc_teardown_ready_by_id | length == 1
+            and awc_teardown_ready_by_name | length == 1
+            and awc_teardown_ready_by_id[0].id == awc_teardown_ready_by_name[0].id
+            and awc_teardown_ready_by_id[0].status | string | lower == 'ready'
+          retries: "{{ awc_teardown_retries | int }}"
+          delay: "{{ awc_teardown_poll_interval | int }}"
+
+        - name: Delete the empty project without forcing
+          cldr.automation.ccf_project:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ awc_teardown_matches[0].id | int }}"
+            name: "{{ ccf_awc_project_name }}"
+            action: delete
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+        - name: Wait for project removal
+          cldr.automation.ccf_project:
+            api_url: "{{ ccf_settings.api_url }}"
+            action: list
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          register: awc_teardown_remaining_projects
+          until: >-
+            (awc_teardown_matches[0].id | string) not in
+            (awc_teardown_remaining_projects.projects | map(attribute='id') | map('string') | list)
+          retries: "{{ awc_teardown_retries | int }}"
+          delay: "{{ awc_teardown_poll_interval | int }}"
+
+    - name: Report an already absent project
+      ansible.builtin.debug:
+        msg: "Project {{ ccf_awc_project_name }} is already absent."
+      when: awc_teardown_matches | length == 0

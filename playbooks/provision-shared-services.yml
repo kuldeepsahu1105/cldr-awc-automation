@@ -1,0 +1,236 @@
+---
+- name: Validate shared-service deployment
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [preflight]
+  tasks:
+    - name: Load CCF settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Expand enabled VM definitions
+      ansible.builtin.set_fact:
+        shared_deployment_vms: "{{ shared_vms | default([]) | shared_expand_vms }}"
+      no_log: true
+
+    - name: Require a separate, serialized shared-service project
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - shared_project_name | default('') is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
+          - shared_project_name | length >= 3
+          - shared_project_name | length <= 30
+          - shared_project_name != (ccf_settings.project_name if ccf_settings.project_name | length > 0 else
+            (ccf_settings.prefix ~ '-awc' if ccf_settings.prefix is match('^[a-z]') else 'awc-' ~ ccf_settings.prefix))
+          - shared_project_dedicated | default(false) | bool
+          - shared_project_deployments_serialized | default(false) | bool
+          - ccf_settings.cloud_credential_name | trim | length > 0
+          - shared_vm_quota is defined
+          - shared_vm_quota is mapping
+          - shared_vm_quota.cpu | default(0) | int > 0
+          - shared_vm_quota.ram_gib | default(0) | int > 0
+          - shared_vm_quota.volume_gib | default(0) | float > 0
+          - shared_deployment_vms | length > 0
+          - shared_deployment_vms | map(attribute='name') | unique | list | length == shared_deployment_vms | length
+          - shared_ssh_user | default('') is match('^[a-z_][a-z0-9_-]*[$]?$')
+          - shared_inventory_path is not defined or shared_inventory_path is match('^/[^\\r\\n]+$')
+        fail_msg: >-
+          Provide a dedicated shared_project_name distinct from the AWC project,
+          shared_vms, VM quota and shared_ssh_user; explicitly confirm project dedication and
+          serialized deployments. VM commits affect the entire project.
+
+    - name: Validate shared VM definitions
+      ansible.builtin.assert:
+        that:
+          - item is mapping
+          - item.name | default('') is match('^[a-z](?!.*--)[a-z0-9-]*[a-z0-9]$')
+          - item.flavor_name | default('') | length > 0
+          - item.expected_flavor_id | default('') | length > 0
+          - item.image | default('') | length > 0
+          - item.image_binding_id | default('') | length > 0
+          - item.expected_image_name | default('') | length > 0
+          - item.volume_size | default(0) | int > 0
+          - item.expected_volume_size | default(0) | int > 0
+          - item.groups | default([]) is sequence
+          - item.groups | default([]) is not string
+          - item.groups | default([]) is not mapping
+          - item.groups | default([]) | length > 0
+          - item.groups | select('match', '^[A-Za-z_][A-Za-z0-9_]*\\Z') | list | length == item.groups | length
+          - item.groups | intersect(['all', 'ungrouped']) | length == 0
+          - item.ssh_user | default(shared_ssh_user) is match('^[a-z_][a-z0-9_-]*[$]?$')
+        fail_msg: Each VM needs a name, flavor, image, volume values and valid inventory groups.
+      loop: "{{ shared_deployment_vms | shared_vm_validation_view }}"
+      loop_control:
+        label: "{{ item.name | default('invalid') }}"
+
+- name: Reconcile the shared-service access profile
+  ansible.builtin.import_playbook: ccf-access-profile.yml
+
+- name: Reconcile the standalone VM profile
+  ansible.builtin.import_playbook: ccf-standalone-profile.yml
+
+- name: Provision shared-service VMs
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    shared_resolved_inventory_path: >-
+      {{ shared_inventory_path if shared_inventory_path is defined else
+         lookup('env', 'HOME') ~ '/.local/share/cldr-awc-automation/inventory/' ~ shared_project_name ~ '-' ~
+         ([ccf_settings.api_url | lower | regex_replace('/$', ''), ccf_organization_id | int,
+           shared_project.project.id | int] | to_json | hash('sha256')) ~ '.yml' }}
+  tasks:
+    - name: Create or reuse the shared-service project
+      cldr.automation.ccf_project:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        name: "{{ shared_project_name }}"
+        cloud_credential_name: "{{ ccf_settings.cloud_credential_name }}"
+        access_profile_name: "{{ ccf_profile_name }}"
+        monitoring: "{{ shared_project_monitoring | default(omit) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: shared_project
+
+    - name: Configure standalone profile security rules
+      cldr.automation.ccf_standalone_security_groups:
+        api_url: "{{ ccf_settings.api_url }}"
+        profile_id: "{{ ccf_standalone_create.json.id if ccf_standalone_matches | length == 0 else ccf_standalone_matches[0].id }}"
+        rules: "{{ shared_security_groups | default([]) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      when: shared_security_groups | default([]) | length > 0
+
+    - name: Bind shared-service VM images
+      cldr.automation.ccf_project_images:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        project_id: "{{ shared_project.project.id }}"
+        images: "{{ shared_deployment_vms | map(attribute='image_binding_id') | unique | list }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+    - name: Ensure shared-service VM quota
+      cldr.automation.ccf_project_quota:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        project_id: "{{ shared_project.project.id }}"
+        vm_cpu: "{{ shared_vm_quota.cpu }}"
+        vm_ram_gib: "{{ shared_vm_quota.ram_gib }}"
+        vm_volume_size_gib: "{{ shared_vm_quota.volume_gib }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+    - name: Bind shared-service VM flavors
+      cldr.automation.ccf_project_flavors:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        project_id: "{{ shared_project.project.id }}"
+        cloud_credential_id: "{{ shared_project.cloud_credential_id }}"
+        flavors: "{{ shared_deployment_vms | map(attribute='flavor_name') | unique | list }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+
+    - name: Report opted-in unverified VM settings
+      ansible.builtin.debug:
+        msg: Creation-only VM settings will not be verified on reuse where explicitly opted in.
+      when: shared_deployment_vms | selectattr('allow_unverified_reuse', 'defined') | selectattr('allow_unverified_reuse', 'equalto', true) | list | length > 0
+
+    - name: Provision shared-service VMs
+      block:
+        - name: Create or reuse shared-service VMs
+          cldr.automation.ccf_shared_vm:
+            api_url: "{{ ccf_settings.api_url }}"
+            organization_id: "{{ ccf_organization_id | int }}"
+            project_id: "{{ shared_project.project.id }}"
+            standalone_profile_id: "{{ ccf_standalone_create.json.id if ccf_standalone_matches | length == 0 else ccf_standalone_matches[0].id }}"
+            name: "{{ item.name }}"
+            flavor_name: "{{ item.flavor_name }}"
+            expected_flavor_id: "{{ item.expected_flavor_id }}"
+            image: "{{ item.image }}"
+            expected_image_name: "{{ item.expected_image_name }}"
+            volume_size: "{{ item.volume_size }}"
+            expected_volume_size: "{{ item.expected_volume_size }}"
+            volume_type: "{{ item.volume_type | default(omit) }}"
+            public_ip: "{{ item.public_ip | default(false) }}"
+            username: "{{ item.vm_username | default(omit) }}"
+            cloud_init: "{{ item.cloud_init | default(omit) }}"
+            metadata: "{{ item.metadata | default(omit) }}"
+            allow_unverified_reuse: "{{ item.allow_unverified_reuse | default(false) }}"
+            retries: "{{ shared_vm_retries | default(30) }}"
+            delay: "{{ shared_vm_delay | default(60) }}"
+            access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+            secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+            token: "{{ ccf_login.json.token | default(omit) }}"
+            ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+          loop: "{{ shared_deployment_vms }}"
+          loop_control:
+            label: "{{ item.name }}"
+          register: shared_vm_results
+          no_log: true
+      rescue:
+        - name: Report unsuccessful VM provisioning
+          ansible.builtin.fail:
+            msg: >-
+              A shared VM could not be reconciled. Check its inputs and CCF state;
+              a prior create or project-wide commit may have taken effect.
+
+    - name: Add shared VMs to the in-memory inventory
+      ansible.builtin.add_host:
+        name: "shared_vm_{{ item.vm.name }}"
+        groups: "{{ item.item.groups }}"
+        ansible_host: "{{ item.vm.ip_address }}"
+        ansible_user: "{{ item.item.ssh_user | default(shared_ssh_user) }}"
+        ansible_ssh_private_key_file: "{{ shared_ssh_private_key_file | default(ccf_ssh_private_key_path if ccf_settings.ssh_public_key | length == 0 and ccf_settings.ssh_public_key_file | length == 0 else omit) }}"
+      loop: "{{ shared_vm_results.results }}"
+      loop_control:
+        label: "{{ item.vm.name }}"
+      no_log: true
+      tags: [inventory]
+
+    - name: Save shared VM inventory
+      cldr.automation.ccf_shared_inventory_store:
+        path: "{{ shared_resolved_inventory_path }}"
+        origin: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id }}"
+        project_id: "{{ shared_project.project.id }}"
+        content: "{{ lookup('ansible.builtin.template', 'templates/shared-services-inventory.yml.j2') }}"
+        create_parents: "{{ shared_inventory_path is not defined }}"
+      tags: [inventory]
+
+    - name: Report saved shared VM inventory
+      ansible.builtin.debug:
+        msg: "Shared VM inventory saved to {{ shared_resolved_inventory_path }}."
+      tags: [inventory]
+
+    - name: Record shared project connection details
+      cldr.automation.deployment_manifest:
+        origin: "{{ ccf_settings.api_url }}"
+        scope: "organization:{{ ccf_organization_id }}"
+        environment: "project:{{ shared_project.project.id }}"
+        files: >-
+          {{ {'shared_inventory': shared_resolved_inventory_path}
+             | combine({'ssh_private_key': shared_ssh_private_key_file | expanduser | realpath}
+                       if shared_ssh_private_key_file | default('') | length > 0 else
+                       ({'ssh_private_key': ccf_ssh_private_key_path} if ccf_ssh_private_key_path is defined
+                        and ccf_settings.ssh_public_key | length == 0
+                        and ccf_settings.ssh_public_key_file | length == 0 else {})) }}
+        urls:
+          ccf_console: "{{ ccf_settings.api_url }}"
+      register: shared_deployment_manifest
+
+    - name: Report the shared project manifest location
+      ansible.builtin.debug:
+        msg: "Shared project manifest saved to {{ shared_deployment_manifest.path }}."

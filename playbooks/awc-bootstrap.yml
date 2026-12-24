@@ -1,0 +1,74 @@
+---
+- name: Validate AWC domain-admin bootstrap
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Select domain-admin authentication
+      ansible.builtin.set_fact:
+        awc_use_robot_for_ccf: false
+
+    - name: Load domain-admin settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: robot
+
+    - name: Require domain-admin authentication
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ccf_settings.email | length > 0
+          - ccf_settings.password | length > 0
+          - ccf_settings.cloud_credential_name | length > 0
+          - awc_cloud_credential_action | default('reuse') in ['reuse', 'ensure', 'ensure_aws']
+          - awc_cloud_credential_action | default('reuse') != 'ensure_aws' or ccf_cloud_provider | default('aws') == 'aws'
+          - ccf_cloud_credential_name | default(ccf_settings.cloud_credential_name) == ccf_settings.cloud_credential_name
+        fail_msg: Bootstrap requires domain-admin credentials and valid cloud settings outside check mode.
+
+- name: Create or reuse the AWC cloud credential
+  ansible.builtin.import_playbook: ccf-cloud-credential.yml
+  vars:
+    ccf_cloud_credential_name: "{{ ccf_settings.cloud_credential_name }}"
+  when: awc_cloud_credential_action | default('reuse') in ['ensure', 'ensure_aws']
+
+- name: Create or reuse the AWC robot account
+  ansible.builtin.import_playbook: ccf-robot-user.yml
+  when: awc_ccf_robot_credentials is not defined
+
+- name: Load the protected robot credentials
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Inspect the protected robot credential store
+      cldr.automation.ccf_robot_store:
+        operation: inspect
+        directory: "{{ ccf_settings.robot_dir }}"
+        name: "{{ ccf_robot_name }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
+      register: awc_robot_store
+      no_log: true
+      when: awc_ccf_robot_credentials is not defined
+
+    - name: Require saved robot credentials
+      ansible.builtin.assert:
+        that:
+          - awc_robot_store.exists
+          - not awc_robot_store.pending
+          - awc_robot_store.target_verified | default(false) | bool
+          - awc_robot_store.credentials.accessKey | default('') | length > 0
+          - awc_robot_store.credentials.secretKey | default('') | length > 0
+        fail_msg: The robot credential store is incomplete or pending.
+      when: awc_ccf_robot_credentials is not defined
+
+    - name: Hold robot credentials for subsequent plays
+      ansible.builtin.set_fact:
+        awc_ccf_robot_credentials:
+          access_key: "{{ awc_robot_store.credentials.accessKey }}"
+          secret_key: "{{ awc_robot_store.credentials.secretKey }}"
+      no_log: true
+      when: awc_ccf_robot_credentials is not defined

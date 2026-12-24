@@ -1,0 +1,163 @@
+---
+- name: Validate AWC resource authentication
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require an AWC installation method and authentication choice
+      ansible.builtin.assert:
+        that:
+          - awc_deployment_method | default('') in ['catalog', 'helm']
+          - awc_resource_auth | default('robot') in ['admin', 'robot']
+          - ccf_project_action | default('ensure') == 'ensure'
+          - not ansible_check_mode
+          - ccf_dns_credential_name | default('') | length > 0
+          - ccf_dns_credential_domain | default('') | length > 0
+          - ccf_dns_credential_action | default('lookup') in ['lookup', 'ensure']
+          - ccf_certificate_name | default('') | length > 0
+          - ccf_project_dns_enabled | default('') | string | lower in ['true', 'false']
+          - ccf_project_cert_trust_enabled | default('') | string | lower in ['true', 'false']
+          - ccf_cluster_kubeconfig_path | default('') | length > 0
+        fail_msg: Select catalog or helm, authentication, DNS and certificate settings, and a cluster kubeconfig path outside check mode.
+      tags: always
+
+    - name: Validate certificate inputs before resource provisioning
+      ansible.builtin.import_tasks: tasks/ccf-certificate-input-validation.yml
+
+    - name: Select resource authentication
+      ansible.builtin.set_fact:
+        awc_use_robot_for_ccf: "{{ awc_resource_auth | default('robot') == 'robot' }}"
+        awc_orchestrated_dns_action: "{{ ccf_dns_credential_action | default('lookup') }}"
+
+    - name: Select any configured installer robot credentials
+      ansible.builtin.import_tasks: tasks/awc-select-robot-credentials.yml
+
+    - name: Load resource authentication
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Require selected authentication and an installation method
+      ansible.builtin.assert:
+        that:
+          - awc_deployment_method | default('') in ['catalog', 'helm']
+          - awc_resource_auth | default('robot') in ['admin', 'robot']
+          - ccf_project_action | default('ensure') == 'ensure'
+          - not ansible_check_mode
+          - >-
+            (awc_resource_auth | default('robot') == 'robot' and ccf_settings.access_key | length > 0
+             and ccf_settings.secret_key | length > 0)
+            or (awc_resource_auth | default('robot') == 'admin' and ccf_settings.email | length > 0
+                and ccf_settings.password | length > 0)
+        fail_msg: Provide the selected admin or robot credentials, catalog or helm method, and project ensure outside check mode.
+
+    - name: Hold configured robot credentials for resource playbooks
+      ansible.builtin.set_fact:
+        awc_ccf_robot_credentials:
+          access_key: "{{ ccf_settings.access_key }}"
+          secret_key: "{{ ccf_settings.secret_key }}"
+      no_log: true
+      when: awc_resource_auth | default('robot') == 'robot' and awc_ccf_robot_credentials is not defined
+
+    - name: Require robot credentials for the AWC application
+      ansible.builtin.assert:
+        that:
+          - awc_ccf_robot_credentials is defined
+          - awc_ccf_robot_credentials.access_key | default('') | length > 0
+          - awc_ccf_robot_credentials.secret_key | default('') | length > 0
+        fail_msg: Provide AWC robot credentials from bootstrap or a protected variable source.
+
+- name: Reconcile the AWC access profile
+  ansible.builtin.import_playbook: ccf-access-profile.yml
+
+- name: Create or reuse the AWC DNS credential
+  ansible.builtin.import_playbook: ccf-dns-credential.yml
+  vars:
+    ccf_dns_credential_action: "{{ awc_orchestrated_dns_action }}"
+
+- name: Create or reuse the AWC certificate profile
+  ansible.builtin.import_playbook: ccf-certificate-profile.yml
+
+- name: Select AWC cluster DNS and certificate profiles
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require matching DNS and certificate profile IDs
+      ansible.builtin.assert:
+        that:
+          - ccf_dns_credential_result.resource.id | default(0) | int > 0
+          - ccf_certificate_result.resource.id | default(0) | int > 0
+          - ccf_project_dns_credential_id | default(ccf_dns_credential_result.resource.id) | string == ccf_dns_credential_result.resource.id | string
+          - ccf_project_certificate_profile_id | default(ccf_certificate_result.resource.id) | string == ccf_certificate_result.resource.id | string
+          - awc_catalog_dns_credential_id | default(ccf_dns_credential_result.resource.id) | string == ccf_dns_credential_result.resource.id | string
+          - awc_catalog_certificate_profile_id | default(ccf_certificate_result.resource.id, true) | string == ccf_certificate_result.resource.id | string
+        fail_msg: The configured DNS and certificate IDs must match the reconciled resources.
+
+    - name: Save AWC DNS and certificate profile IDs
+      ansible.builtin.set_fact:
+        awc_orchestrated_dns_id: "{{ ccf_dns_credential_result.resource.id }}"
+        awc_orchestrated_certificate_id: "{{ ccf_certificate_result.resource.id }}"
+
+- name: Create or reuse the AWC CCF cluster
+  ansible.builtin.import_playbook: ccf-provision-cluster.yml
+  vars:
+    ccf_project_dns_credential_id: "{{ awc_orchestrated_dns_id }}"
+    ccf_project_certificate_profile_id: "{{ awc_orchestrated_certificate_id }}"
+
+- name: Resolve the project for AWC installation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require a matching project identity
+      ansible.builtin.assert:
+        that:
+          - ccf_cluster_project.project.id | default(0) | int > 0
+          - ccf_cluster_project.project.name | default('') | length > 0
+          - awc_catalog_project | default(ccf_cluster_project.project.name) == ccf_cluster_project.project.name
+          - ccf_awc_project_id | default(ccf_cluster_project.project.id) | string == ccf_cluster_project.project.id | string
+          - awc_catalog_kubeconfig | default(ccf_cluster_kubeconfig_path) == ccf_cluster_kubeconfig_path
+          - ccf_awc_kubeconfig_path | default(ccf_cluster_kubeconfig_path) == ccf_cluster_kubeconfig_path
+        fail_msg: The installation target must match the reconciled project and kubeconfig.
+
+    - name: Compare configured robot identities
+      ansible.builtin.set_fact:
+        awc_robot_identities_match: >-
+          {{ awc_catalog_robot_access_key | default(awc_ccf_robot_credentials.access_key) == awc_ccf_robot_credentials.access_key
+             and awc_catalog_robot_secret_key | default(awc_ccf_robot_credentials.secret_key) == awc_ccf_robot_credentials.secret_key
+             and awc_taikun_robot_access_key | default(awc_ccf_robot_credentials.access_key) == awc_ccf_robot_credentials.access_key
+             and awc_taikun_robot_secret_key | default(awc_ccf_robot_credentials.secret_key) == awc_ccf_robot_credentials.secret_key }}
+      no_log: true
+
+    - name: Require a matching robot identity
+      ansible.builtin.assert:
+        that:
+          - awc_robot_identities_match
+        fail_msg: The installer robot credentials must match the selected robot.
+
+    - name: Save the AWC project identity
+      ansible.builtin.set_fact:
+        awc_orchestrated_project_id: "{{ ccf_cluster_project.project.id }}"
+        awc_orchestrated_project_name: "{{ ccf_cluster_project.project.name }}"
+
+- name: Install AWC with the CCF catalog
+  ansible.builtin.import_playbook: awc-install-catalog.yml
+  vars:
+    awc_catalog_project: "{{ awc_orchestrated_project_name }}"
+    awc_catalog_robot_access_key: "{{ awc_ccf_robot_credentials.access_key }}"
+    awc_catalog_robot_secret_key: "{{ awc_ccf_robot_credentials.secret_key }}"
+    awc_catalog_kubeconfig: "{{ ccf_cluster_kubeconfig_path }}"
+    awc_catalog_dns_credential_id: "{{ awc_orchestrated_dns_id }}"
+    awc_catalog_certificate_profile_id: "{{ awc_orchestrated_certificate_id }}"
+  when: awc_deployment_method == 'catalog'
+
+- name: Install AWC with Helm
+  ansible.builtin.import_playbook: awc-install-helm.yml
+  vars:
+    ccf_awc_project_id: "{{ awc_orchestrated_project_id }}"
+    awc_taikun_robot_access_key: "{{ awc_ccf_robot_credentials.access_key }}"
+    awc_taikun_robot_secret_key: "{{ awc_ccf_robot_credentials.secret_key }}"
+    ccf_awc_kubeconfig_path: "{{ ccf_cluster_kubeconfig_path }}"
+  when: awc_deployment_method == 'helm'

@@ -1,0 +1,50 @@
+---
+- name: Manage CCF application repositories
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require a valid repository action
+      ansible.builtin.assert:
+        that:
+          - ccf_repository_action | default('ensure') in ['ensure', 'list']
+        fail_msg: Repository action must be ensure or list.
+
+    - name: Reject check mode for repository changes
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for repository imports.
+      when: ccf_repository_action | default('ensure') == 'ensure'
+
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: List or import CCF repositories
+      cldr.automation.ccf_repository:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        action: "{{ ccf_repository_action | default('ensure') }}"
+        name: "{{ ccf_settings.repository_name if ccf_repository_action | default('ensure') == 'ensure' else omit }}"
+        url: "{{ ccf_settings.repository_url if ccf_repository_action | default('ensure') == 'ensure' else omit }}"
+        username: "{{ ccf_settings.repository_username | default(omit, true) }}"
+        password: "{{ ccf_settings.repository_password | default(omit, true) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_repository_result
+
+    - name: Show CCF repositories
+      ansible.builtin.debug:
+        var: ccf_repository_result.repositories
+      when: ccf_repository_action | default('ensure') == 'list'
+
+    - name: Report the configured CCF repository
+      ansible.builtin.debug:
+        msg: "CCF repository {{ ccf_repository_result.repository.name }} (ID {{ ccf_repository_result.repository.id }}) is available."
+      when: ccf_repository_action | default('ensure') == 'ensure'

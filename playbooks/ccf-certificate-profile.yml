@@ -1,0 +1,44 @@
+---
+- name: Create or reuse a CCF certificate profile
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Reject check mode
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported by this CCF workflow.
+
+    - name: Load and validate CCF settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: Create or reuse the certificate profile
+      cldr.automation.ccf_certificate_profile:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        name: "{{ ccf_certificate_name }}"
+        action: "{{ ccf_certificate_action | default('ensure') }}"
+        issuer_mode: "{{ ccf_certificate_issuer | default(omit) }}"
+        acme_email: "{{ ccf_certificate_acme_email | default(omit) if ccf_certificate_action | default('ensure') == 'ensure' and ccf_certificate_issuer | default('letsencrypt', true) == 'letsencrypt' else omit }}"
+        acme_server: "{{ ccf_certificate_acme_server | default(omit) if ccf_certificate_action | default('ensure') == 'ensure' and ccf_certificate_issuer | default('letsencrypt', true) == 'letsencrypt' else omit }}"
+        trust_bundle: "{{ ccf_certificate_trust_bundle | default(omit) }}"
+        provider_config: "{{ ccf_certificate_provider_config | default(omit) if ccf_certificate_action | default('ensure') == 'ensure' else omit }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_certificate_result
+
+    - name: Expose the certificate profile ID for subsequent plays
+      ansible.builtin.set_fact:
+        ccf_certificate_profile_id: "{{ ccf_certificate_result.resource.id | int }}"
+
+    - name: Report the certificate profile
+      ansible.builtin.debug:
+        var: ccf_certificate_result.resource
+      when: ccf_certificate_result.resource is defined

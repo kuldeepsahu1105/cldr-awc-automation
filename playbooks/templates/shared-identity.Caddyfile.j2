@@ -1,0 +1,14 @@
+{% if shared_ldap_enabled | default(true) | bool %}
+{{ shared_ldap_hostname }} {
+    bind {{ shared_identity_bind_address | default('127.0.0.1') }}
+    tls /etc/caddy/tls.crt /etc/caddy/tls.key
+    reverse_proxy 127.0.0.1:8081
+}
+{% endif %}
+{% if shared_keycloak_enabled | default(true) | bool %}
+{{ shared_keycloak_hostname }} {
+    bind {{ shared_identity_bind_address | default('127.0.0.1') }}
+    tls /etc/caddy/tls.crt /etc/caddy/tls.key
+    reverse_proxy 127.0.0.1:8082
+}
+{% endif %}

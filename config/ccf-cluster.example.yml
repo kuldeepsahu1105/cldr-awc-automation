@@ -1,0 +1,41 @@
+---
+# Configure common CCF credentials, PREFIX and project in awc.env.
+# Flavor names are provider-specific. For the AWS reference AWC project
+# sizing, see config/aws-awc-sizing.example.yml; review costs before use.
+# Run: ansible-playbook playbooks/ccf-provision-cluster.yml -e @config/ccf-cluster.example.yml
+ccf_cluster_master_flavor: replace-with-master-flavor
+ccf_cluster_worker_flavor: replace-with-worker-flavor
+ccf_cluster_bastion_flavor: replace-with-bastion-flavor
+# The parent directory must already exist and be writable.
+ccf_cluster_kubeconfig_path: /absolute/path/to/existing-directory/ccf-kubeconfig.yaml
+
+ccf_cluster_master_count: 1
+ccf_cluster_worker_count: 3
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_disk_gib: 100
+ccf_cluster_bastion_disk_gib: 30
+# A commit from Ready must be observed in Updating before Ready is accepted.
+# Fast rollouts may finish between checks and time out even if successful.
+# Inspect CCF and node health before retrying; do not blindly recommit.
+ccf_cluster_health_retries: 30
+ccf_cluster_health_delay: 60
+
+# Optional existing project resources and creation settings.
+# Select a cloud credential by CCF_CLOUD_CREDENTIAL_NAME in awc.env or by ID.
+# If both are supplied, they must refer to the same credential.
+# ccf_project_cloud_credential_id: 1
+# Select an access profile by CCF_ACCESS_PROFILE_NAME in awc.env or by ID.
+# Without either, the profile name defaults to PREFIX-awc-node-ssh.
+# If both name and ID are supplied, they must refer to the same profile.
+# ccf_project_access_profile_id: 1
+# ccf_project_kubernetes_version: "1.30.5"
+# ccf_project_kubernetes_profile_id: 1
+# ccf_project_alerting_profile_id: 1
+# ccf_project_dns_credential_id: 1
+# ccf_project_certificate_profile_id: 1
+# ccf_project_dns_enabled: true
+# ccf_project_cert_trust_enabled: true
+
+# After an interrupted run, inspect CCF. Set true only when existing nodes
+# still need a commit; return to false after the deployment completes.
+ccf_cluster_pending_changes: false

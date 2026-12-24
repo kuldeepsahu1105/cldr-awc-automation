@@ -1,0 +1,45 @@
+---
+# Copy this file and replace the example values before use.
+# AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are supplied via the environment.
+ccf_certificate_name: example-cert
+ccf_certificate_issuer: letsencrypt
+ccf_certificate_acme_email: ops@example.test
+ccf_certificate_acme_server: production # set staging only with staging CA roots
+ccf_certificate_trust_bundle:
+  - name: approved-issuer-roots
+    pem_bundle: "{{ lookup('ansible.builtin.file', '/secure/path/approved-ca-bundle.pem') }}"
+# Supply a reviewed bundle for the chosen issuer and environment.
+# If using another issuer, adjust or remove the ACME settings and bundle.
+# See docs/ccf-resource-provisioning.md.
+# For custom-ca or venafi, see docs/ccf-resource-provisioning.md for the
+# ccf_certificate_provider_config fields; protect secrets with Ansible Vault.
+
+ccf_dns_credential_name: example-dns
+ccf_dns_credential_domain: example.test
+ccf_dns_zone_type: private
+ccf_dns_use_lets_encrypt: false
+ccf_dns_hosted_zone_id: ZEXAMPLE
+ccf_dns_aws_region: us-east-1
+# Other providers: set ccf_dns_provider and ccf_dns_provider_config.
+
+ccf_cloud_credential_name: example-aws
+ccf_cloud_provider: aws
+ccf_cloud_aws_region: us-east-1
+ccf_cloud_vpc_id: vpc-example
+ccf_cloud_private_only: true
+ccf_cloud_ip_mode: Ipv4
+ccf_cloud_az_count: 1
+ccf_cloud_subnets:
+  - awsSubnetId: subnet-example
+    subnetType: Private
+ccf_cloud_efs_id: ""
+# For azure, gcp or ccc, replace AWS inputs with ccf_cloud_provider_config.
+# GCP creation also needs ccf_cloud_gcp_service_account_file.
+
+# Opt in to selected operations when using ccf-resource-creation.yml:
+# ccf_resources_manage_cloud: true
+# ccf_resources_manage_robot: true
+# ccf_resources_manage_access: true
+# ccf_resources_manage_standalone: true
+# ccf_resources_manage_dns: true
+# ccf_resources_manage_certificate: true

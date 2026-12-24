@@ -1,13 +1,15 @@
 ---
 # These are controller-side paths. Do not put credentials in this file.
 ccf_config_dir: /absolute/path/to/private-ccf-config
-ccf_install_image: docker-private.infra.cloudera.com/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
+ccf_install_image: container.repository.cloudera.com/awc/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
+# Docker-dev: docker-dev.repository.cloudera.com/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
+# For docker-private.infra.cloudera.com, supply a verified full image path and tag.
 # Optional, for an existing cluster. The file is mounted read-only.
 ccf_kubeconfig: ""
-# Use legacy only for a cluster created with the legacy stack.
-ccf_stack: cdk
-# Empty uses STAGES in bootstrap.env. Otherwise select stages explicitly.
-ccf_stages: []
+# Select a native installer phase for command preview; this does not enable apply.
+ccf_installer_phase: provision-infra
+# Other phases supported by installer build 2.0.0-b.27 are listed in
+# docs/ccf-prerequisite-chain.md. Availability may vary by installer build.
 # Optional, e.g. linux/amd64 for a verified image on an ARM controller.
 ccf_docker_platform: ""
 # Host networking is documented by the installer; verify support on your host.

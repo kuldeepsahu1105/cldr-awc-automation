@@ -1,0 +1,20 @@
+---
+- name: Record deployment connection details
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Save target-scoped connection details
+      cldr.automation.deployment_manifest:
+        origin: "{{ manifest_origin }}"
+        scope: "{{ manifest_scope }}"
+        environment: "{{ manifest_environment }}"
+        files: "{{ manifest_files | default({}) }}"
+        credential_files: "{{ manifest_credential_files | default({}) }}"
+        urls: "{{ manifest_urls | default({}) }}"
+        home: "{{ manifest_home | default(omit) }}"
+      register: deployment_manifest
+
+    - name: Report the private manifest location
+      ansible.builtin.debug:
+        msg: "Deployment manifest saved to {{ deployment_manifest.path }}."

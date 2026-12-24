@@ -1,0 +1,5 @@
+{
+  "sensor_id": ${random():mod(1000):plus(1)},
+  "car_count": ${random():mod(60)},
+  "timestamp": "${now():format("yyyy-MM-dd'T'HH:mm:ss.SSSX", "UTC")}"
+}

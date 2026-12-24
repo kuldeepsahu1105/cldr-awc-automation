@@ -7,3 +7,9 @@ config/awc.env
 inventory/local.yml
 *.retry
 __pycache__/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json

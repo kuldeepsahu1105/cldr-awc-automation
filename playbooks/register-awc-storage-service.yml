@@ -1,0 +1,35 @@
+---
+- name: Register or resume an AWC S3-compatible storage service
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require storage service configuration
+      ansible.builtin.assert:
+        that:
+          - awc_api_url | default('') is match('^https://[^/@?#\s]+/?$')
+          - awc_storage_service is defined
+          - awc_storage_service is mapping
+        fail_msg: Supply awc_api_url and awc_storage_service in a protected variable file.
+      no_log: true
+
+    - name: Register or resume the storage service
+      cldr.automation.awc_storage_service:
+        api_url: "{{ awc_api_url }}"
+        token: "{{ awc_token | default(omit, true) }}"
+        client_id: "{{ awc_client_id | default(omit, true) }}"
+        client_secret: "{{ awc_client_secret | default(omit, true) }}"
+        admin_username: "{{ awc_admin_username | default(omit, true) }}"
+        admin_password: "{{ awc_admin_password | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible automation key') }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+        storage_service: "{{ awc_storage_service }}"
+        poll_interval: "{{ awc_storage_poll_interval | default(10) | int }}"
+        poll_timeout: "{{ awc_storage_poll_timeout | default(600) | int }}"
+      register: awc_storage_result
+
+    - name: Show storage registration outcome
+      ansible.builtin.debug:
+        msg:
+          - "{{ awc_storage_result.msg }}"
+          - "{{ awc_storage_result.storage_service }}"

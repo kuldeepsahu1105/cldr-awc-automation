@@ -1,0 +1,111 @@
+---
+- name: Verify CCF post-install readiness
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Set post-install defaults
+      ansible.builtin.set_fact:
+        ccf_post_install_apply_ingresses: "{{ ccf_post_install_apply_ingresses | default(false) }}"
+        ccf_post_install_ingresses: "{{ ccf_post_install_ingresses | default([]) }}"
+        ccf_post_install_hosts: "{{ ccf_post_install_hosts | default([]) }}"
+        ccf_post_install_namespaces: "{{ ccf_post_install_namespaces | default([]) }}"
+        ccf_post_install_check_workloads: "{{ ccf_post_install_check_workloads | default(false) }}"
+        ccf_post_install_check_dns: "{{ ccf_post_install_check_dns | default(false) }}"
+        ccf_post_install_expected_ips: "{{ ccf_post_install_expected_ips | default([]) }}"
+        ccf_post_install_urls: "{{ ccf_post_install_urls | default([]) }}"
+        ccf_post_install_retries: "{{ ccf_post_install_retries | default(30) }}"
+        ccf_post_install_delay: "{{ ccf_post_install_delay | default(10) }}"
+
+    - name: Validate explicit post-install targets and polling settings
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ccf_post_install_kubeconfig is defined
+          - ccf_post_install_kubeconfig is string
+          - ccf_post_install_kubeconfig | length > 0
+          - ccf_post_install_context is defined
+          - ccf_post_install_context is string
+          - ccf_post_install_context | length > 0
+          - ccf_post_install_apply_ingresses is boolean
+          - ccf_post_install_check_workloads is boolean
+          - ccf_post_install_check_dns is boolean
+          - ccf_post_install_ingresses is sequence and ccf_post_install_ingresses is not string and ccf_post_install_ingresses is not mapping
+          - ccf_post_install_hosts is sequence and ccf_post_install_hosts is not string and ccf_post_install_hosts is not mapping
+          - ccf_post_install_namespaces is sequence and ccf_post_install_namespaces is not string and ccf_post_install_namespaces is not mapping
+          - ccf_post_install_expected_ips is sequence and ccf_post_install_expected_ips is not string and ccf_post_install_expected_ips is not mapping
+          - ccf_post_install_urls is sequence and ccf_post_install_urls is not string and ccf_post_install_urls is not mapping
+          - ccf_post_install_retries is integer and ccf_post_install_retries >= 1 and ccf_post_install_retries <= 1000
+          - ccf_post_install_delay is integer and ccf_post_install_delay >= 0 and ccf_post_install_delay <= 3600
+          - (ccf_post_install_issuer_name is defined) == (ccf_post_install_issuer_kind is defined)
+          - ccf_post_install_issuer_kind | default('Issuer') in ['Issuer', 'ClusterIssuer']
+          - ccf_post_install_issuer_name is not defined or (ccf_post_install_issuer_name is string and ccf_post_install_issuer_name | length > 0 and ccf_post_install_hosts | length > 0)
+          - not ccf_post_install_apply_ingresses
+          - ccf_post_install_ingresses | length == 0
+          - not ccf_post_install_check_dns or ccf_post_install_hosts | length > 0
+          - ccf_post_install_check_dns or ccf_post_install_expected_ips | length == 0
+          - ccf_post_install_hosts | length > 0 or ccf_post_install_check_workloads or ccf_post_install_urls | length > 0
+        fail_msg: Supply an explicit CCF kubeconfig and context and valid checks. Ingress mutations are not supported.
+
+    - name: Validate check destinations
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/validate-ccf-post-install.py"
+        stdin: >-
+          {{ {'hosts': ccf_post_install_hosts, 'namespaces': ccf_post_install_namespaces,
+              'expected_ips': ccf_post_install_expected_ips, 'urls': ccf_post_install_urls} | to_json }}
+      changed_when: false
+
+    - name: Wait for ingress hosts and optionally their certificates
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', playbook_dir ~ '/../scripts/verify-ccf-ingress.py',
+              '--kubeconfig', ccf_post_install_kubeconfig, '--context', ccf_post_install_context] +
+             (ccf_post_install_hosts | map('regex_replace', '^', '--host=') | list) +
+             (['--issuer-name', ccf_post_install_issuer_name, '--issuer-kind', ccf_post_install_issuer_kind]
+              if ccf_post_install_issuer_name is defined else []) }}
+      register: ccf_post_install_ingress_check
+      changed_when: false
+      until: ccf_post_install_ingress_check.rc == 0
+      retries: "{{ ccf_post_install_retries }}"
+      delay: "{{ ccf_post_install_delay }}"
+      when: ccf_post_install_hosts | length > 0
+
+    - name: Wait for DNS resolution
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', playbook_dir ~ '/../scripts/verify-dns.py'] + ccf_post_install_hosts +
+             (ccf_post_install_expected_ips | map('regex_replace', '^', '--expect=') | list) }}
+      register: ccf_post_install_dns_check
+      changed_when: false
+      until: ccf_post_install_dns_check.rc == 0
+      retries: "{{ ccf_post_install_retries }}"
+      delay: "{{ ccf_post_install_delay }}"
+      when: ccf_post_install_check_dns
+
+    - name: Wait for HTTPS endpoints
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', playbook_dir ~ '/../scripts/probe-https.py'] +
+             (ccf_post_install_urls | map('regex_replace', '^', '--url=') | list) +
+             (['--ca-file', ccf_post_install_ca_file] if ccf_post_install_ca_file is defined else []) }}
+      register: ccf_post_install_https_check
+      changed_when: false
+      until: ccf_post_install_https_check.rc == 0
+      retries: "{{ ccf_post_install_retries }}"
+      delay: "{{ ccf_post_install_delay }}"
+      when: ccf_post_install_urls | length > 0
+
+    - name: Wait for selected CCF workloads
+      ansible.builtin.command:
+        argv: >-
+          {{ ['python3', playbook_dir ~ '/../scripts/verify-ccf-workloads.py',
+              '--kubeconfig', ccf_post_install_kubeconfig, '--context', ccf_post_install_context] +
+             (ccf_post_install_namespaces | map('regex_replace', '^', '--namespace=') | list) }}
+      register: ccf_post_install_workloads_check
+      changed_when: false
+      until: ccf_post_install_workloads_check.rc == 0
+      retries: "{{ ccf_post_install_retries }}"
+      delay: "{{ ccf_post_install_delay }}"
+      when: ccf_post_install_check_workloads

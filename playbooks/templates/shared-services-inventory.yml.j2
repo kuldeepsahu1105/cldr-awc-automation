@@ -1,0 +1,17 @@
+---
+all:
+  children:
+{% for group in shared_vm_results.results | map(attribute='item.groups') | flatten | unique | sort %}
+    {{ group }}:
+      hosts:
+{% for result in shared_vm_results.results if group in result.item.groups %}
+        {{ ('shared_vm_' ~ result.vm.name) | to_json }}:
+          ansible_host: {{ result.vm.ip_address | to_json }}
+          ansible_user: {{ result.item.ssh_user | default(shared_ssh_user) | to_json }}
+{% if shared_ssh_private_key_file is defined %}
+          ansible_ssh_private_key_file: {{ shared_ssh_private_key_file | to_json }}
+{% elif ccf_settings.ssh_public_key | length == 0 and ccf_settings.ssh_public_key_file | length == 0 %}
+          ansible_ssh_private_key_file: {{ ccf_ssh_private_key_path | to_json }}
+{% endif %}
+{% endfor %}
+{% endfor %}

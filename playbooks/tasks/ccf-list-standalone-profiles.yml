@@ -1,0 +1,70 @@
+---
+- name: Prevent an incomplete CCF standalone-profile listing
+  ansible.builtin.assert:
+    that: [ccf_standalone_page_count | int < 100]
+    fail_msg: CCF standalone-profile listing exceeded 100 pages.
+
+- name: Retrieve standalone profiles from CCF
+  ansible.builtin.uri:
+    url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/standaloneprofile?OrganizationId={{ ccf_organization_id }}&Limit=100&Offset={{ ccf_standalone_offset }}"
+    method: GET
+    url_username: "{{ ccf_settings.access_key if ccf_settings.access_key | length > 0 else omit }}"
+    url_password: "{{ ccf_settings.secret_key if ccf_settings.access_key | length > 0 else omit }}"
+    force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+    headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else {} }}"
+    validate_certs: true
+    ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+    follow_redirects: none
+    status_code: 200
+    timeout: 20
+  register: ccf_standalone_page
+  failed_when: false
+  changed_when: false
+  no_log: true
+
+- name: Require a valid standalone-profile response
+  ansible.builtin.assert:
+    that:
+      - ccf_standalone_page.status | default(-1) | int == 200
+      - ccf_standalone_page.json is defined
+      - ccf_standalone_page.json is mapping
+      - ccf_standalone_page.json.data is defined
+      - ccf_standalone_page.json.offset is defined
+      - ccf_standalone_page.json.totalCount is defined
+      - ccf_standalone_page.json.hasMore is defined
+      - ccf_standalone_page.json.offset is integer
+      - ccf_standalone_page.json.totalCount is integer
+      - not ccf_standalone_page.json.hasMore or ccf_standalone_page.json.nextOffset is integer
+    fail_msg: "CCF standalone-profile listing failed or was invalid (HTTP {{ ccf_standalone_page.status | default(-1) }})."
+
+- name: Handle an empty CCF standalone-profile response
+  ansible.builtin.set_fact:
+    ccf_standalone_page_data: "{{ [] if ccf_standalone_page.json.data is none else ccf_standalone_page.json.data }}"
+  no_log: true
+
+- name: Validate the returned CCF standalone profiles
+  ansible.builtin.assert:
+    that:
+      - ccf_standalone_page_data is sequence
+      - ccf_standalone_page_data is not string
+      - ccf_standalone_page_data is not mapping
+      - ccf_standalone_page.json.offset | int == ccf_standalone_offset | int
+      - ccf_standalone_page.json.totalCount | int >= 0
+      - ccf_standalone_total | int == -1 or ccf_standalone_total | int == ccf_standalone_page.json.totalCount | int
+      - ccf_standalone_page.json.hasMore is sameas true or ccf_standalone_page.json.hasMore is sameas false
+      - not ccf_standalone_page.json.hasMore or (ccf_standalone_page_data | length > 0 and ccf_standalone_page.json.nextOffset | int == ccf_standalone_offset | int + ccf_standalone_page_data | length)
+      - ccf_standalone_page_data | selectattr('id', 'defined') | selectattr('name', 'defined') | selectattr('organizationId', 'defined') | list | length == ccf_standalone_page_data | length
+    fail_msg: CCF returned incomplete or inconsistent standalone-profile data.
+
+- name: Collect CCF standalone profiles
+  ansible.builtin.set_fact:
+    ccf_standalone_profiles: "{{ ccf_standalone_profiles + ccf_standalone_page_data }}"
+    ccf_standalone_total: "{{ ccf_standalone_page.json.totalCount | int }}"
+    ccf_standalone_done: "{{ not ccf_standalone_page.json.hasMore }}"
+    ccf_standalone_offset: "{{ ccf_standalone_page.json.nextOffset | int if ccf_standalone_page.json.hasMore else ccf_standalone_offset }}"
+    ccf_standalone_page_count: "{{ ccf_standalone_page_count | int + 1 }}"
+  no_log: true
+
+- name: Retrieve remaining CCF standalone profiles
+  ansible.builtin.include_tasks: ccf-list-standalone-profiles.yml
+  when: not ccf_standalone_done

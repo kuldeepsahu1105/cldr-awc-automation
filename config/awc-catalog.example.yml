@@ -1,0 +1,80 @@
+---
+# Run: ansible-playbook playbooks/awc-install-catalog.yml -e @/secure/path/awc-catalog.yml
+# Copy outside the repository and encrypt credentials using Ansible Vault.
+# Configure CCF authentication, organization, repository name and catalog name
+# separately in AWC_ENV_FILE (see config/awc.env.example).
+# Requires kubernetes.core, its Python Kubernetes client, dig and curl.
+# The project must already exist and have external DNS configured.
+# Values are applied on first installation; existing project app values are not
+# updated. Stable mode preserves an existing catalog chart version; nightly
+# mode reconciles it. Disabling marketplace does not remove prior settings.
+# Optional resolver IP for console DNS. If empty, controller DNS is used.
+# CCF, chart registry and release API lookups use controller DNS independently.
+awc_catalog_internal_dns_resolver: ''
+awc_catalog_mode: stable
+awc_catalog_kubeconfig: /secure/path/kubeconfig
+awc_catalog_project: example-awc
+awc_catalog_account_name: example
+# A same-run awc_ccf_robot_credentials mapping, when supplied by the AWC
+# workflow, takes precedence over these standalone catalog inputs.
+awc_catalog_robot_access_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+awc_catalog_robot_secret_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+awc_catalog_ldap_username: admin
+awc_catalog_ldap_password: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+awc_catalog_dns_credential_id: '123'
+awc_catalog_certificate_profile_id: ''
+awc_catalog_base_domain: example.com
+awc_catalog_cluster_domain: cluster.example.com
+# Used for default chart and image paths when CCF_REPOSITORY_URL is empty.
+# Supported hosts: docker-dev.repository.cloudera.com,
+# container.repository.cloudera.com, docker-private.infra.cloudera.com.
+awc_catalog_registry_host: container.repository.cloudera.com
+# Explicit CCF_REPOSITORY_URL takes precedence in stable mode. In nightly mode,
+# an explicit registry host chooses its standard chart path; its tag still
+# comes from release metadata unless awc_catalog_version is specified. Confirm
+# that the chosen version exists on that registry.
+# Optional independent image host/path overrides (empty uses host defaults).
+awc_catalog_image_registry_host: ''
+awc_catalog_registry_default: ''
+awc_catalog_registry_internal: ''
+# Additional Docker auth entries for image hosts different from the chart host.
+# Store credentials in Ansible Vault. Existing CCF repository credentials apply
+# only to the chart host; omitted hosts receive no authenticated credentials.
+awc_catalog_registry_auths: {}
+# Example (encrypt the values in your private copy):
+# awc_catalog_registry_auths:
+#   docker-dev.repository.cloudera.com:
+#     username: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+#     password: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
+# docker-private.infra.cloudera.com requires appropriate Cloudera network/DNS
+# access. Some Cloudera VPCs have no NAT/IGW; route and resolve as appropriate.
+# This playbook does not configure or verify that network connectivity.
+awc_catalog_marketplace_enabled: true
+awc_catalog_marketplace_registry: registry.example.com/marketplace
+# CCF_REPOSITORY_URL, when set, must be an untagged OCI chart URL.
+# CCF_REPOSITORY_USERNAME and CCF_REPOSITORY_PASSWORD are used for OCI access.
+# Empty selects the lexically last non-digest tag for stable or the release tag for nightly.
+awc_catalog_version: ''
+# Nightly mode discovers the latest build via cloudera.infra.builddb unless supplied.
+awc_catalog_gbn: ''
+# Optional CA bundle paths; system trust is used when omitted.
+awc_catalog_console_ca_file: ''
+# HTTPS console port, normally 443.
+awc_catalog_console_port: 443
+awc_catalog_registry_ca_file: ''
+awc_catalog_release_ca_file: ''
+# Only add verified token-service host[:port] values if the OCI registry uses a
+# separate bearer-token host. The chart registry host is always trusted.
+# Paginated OCI tag responses require an explicit awc_catalog_version.
+awc_catalog_registry_token_hosts: []
+# Optional chart feature flags (crossCluster requires strictAceRBAC).
+awc_catalog_features:
+  strictAceRBAC: false
+  gatewayTLSListenerSet: false
+  crossCluster: false
+  managedOperatorNamespaces: false
+  workloadDelegation: true
+  childNamespaceDelegation: true
+  knoxTrustedIssuer: true
+  uniqueKnoxServiceNames: false
+  podSecurityAdmission: false

@@ -1,0 +1,79 @@
+---
+# Standalone v0 marketplace deployment. Pass base and application variables with -e @file.yml.
+# Configure storage and identity prerequisites separately before deploying an application.
+- name: Deploy an AWC marketplace application
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Validate application inputs
+      ansible.builtin.assert:
+        that:
+          - awc_api_url | default('https://console.' ~ (awc_dns_cluster_domain | default(''))) is match('^https://[^/@?#\s]+/?$')
+          - awc_app_blueprint_name | default('') | trim | length > 0
+          - awc_app_cluster_name | default('') | trim | length > 0
+          - cloud_provider | default('') | trim | length > 0
+          - awc_app_compute_infrastructure | default(existing_cloud_credential_name | default('')) | trim | length > 0
+          - awc_app_master_nodegroups is defined
+          - awc_app_worker_nodegroups is defined
+        fail_msg: Supply the AWC Console, cloud credential, application and node-group configuration.
+      no_log: true
+
+    - name: Read the verified Console certificate for application templates
+      cldr.automation.awc_app_console_certificate:
+        api_url: "{{ console_url }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+      vars:
+        console_url: "{{ awc_api_url | default('https://console.' ~ (awc_dns_cluster_domain | default(''))) }}"
+      register: app_console_certificate
+      no_log: true
+
+    - name: Make the Console certificate available to ACE configuration
+      ansible.builtin.set_fact:
+        awc_console_cert_base64: "{{ app_console_certificate.certificate_base64 }}"
+      no_log: true
+
+    - name: Require application engine configuration
+      ansible.builtin.assert:
+        that:
+          - awc_app_ace_instance_info is defined
+          - awc_app_ace_instance_info is mapping
+        fail_msg: Supply awc_app_ace_instance_info as a mapping.
+      no_log: true
+
+    - name: Create or reuse the marketplace application
+      cldr.automation.awc_blueprint_deployment:
+        api_url: "{{ awc_api_url | default('https://console.' ~ (awc_dns_cluster_domain | default(''))) }}"
+        token: "{{ awc_token | default(omit, true) }}"
+        client_id: "{{ awc_client_id | default(omit, true) }}"
+        client_secret: "{{ awc_client_secret | default(omit, true) }}"
+        admin_username: "{{ awc_admin_username | default(awc_ldap_username | default('admin')) }}"
+        admin_password: "{{ awc_admin_password | default(awc_ldap_password | default(omit, true), true) }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible application deployment') }}"
+        api_version: v0
+        app_name: "{{ awc_app_name | default(omit, true) }}"
+        app_id: "{{ awc_app_id | default(omit, true) }}"
+        app_version: "{{ awc_app_version | default(omit, true) }}"
+        poll_interval: "{{ awc_app_poll_interval | default(30) }}"
+        poll_timeout: "{{ awc_app_poll_timeout | default(1800) }}"
+        deployment:
+          cloudCredentialName: "{{ cloud_provider | upper }} : {{ awc_app_compute_infrastructure | default(existing_cloud_credential_name | default('')) }}"
+          experienceName: "{{ awc_app_blueprint_name }}"
+          clusterName: "{{ awc_app_cluster_name }}"
+          cidr: "{{ awc_app_cidr | default('') }}"
+          hardwareTier: "{{ awc_app_hardware_tier | default('default') }}"
+          engineVersions: "{{ awc_app_engine_versions | default({}) }}"
+          aceInstanceInfo: "{{ awc_app_ace_instance_info }}"
+          clusterConfig:
+            kubernetesVersion: "{{ awc_app_kubernetes_version | default('') }}"
+            bastionNode:
+              flavor: "{{ awc_app_bastion_flavor | default('') }}"
+              diskSize: "{{ awc_app_bastion_disk_size | default(0) }}"
+            masterNodeGroups: "{{ awc_app_master_nodegroups }}"
+            workerNodeGroups: "{{ awc_app_worker_nodegroups | selectattr('count', '>', 0) | list }}"
+      register: app_deployment_result
+
+    - name: Show application outcome
+      ansible.builtin.debug:
+        msg: "{{ app_deployment_result.msg }}"

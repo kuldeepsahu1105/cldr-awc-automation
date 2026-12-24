@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 usage() {
   echo "Usage: bash bin/cluster hosts INVENTORY.yml|INVENTORY.ini" >&2
-  echo "       bash bin/cluster {projects|context|access-profile|robot|ensure-project} awc.env" >&2
+  echo "       bash bin/cluster {projects|context|access-profile|standalone-profile|catalog|catalogs|catalog-app|catalog-apps|project-app|project-apps|repository|repositories|robot|ensure-project} awc.env" >&2
   echo "       bash bin/cluster {project|preflight|validate|plan|apply|status|health} CONFIG.yml [INVENTORY]" >&2
 }
 if [[ $# -lt 2 || $# -gt 3 ]]; then usage; exit 2; fi
@@ -13,18 +13,30 @@ command -v ansible-playbook >/dev/null || { echo "ansible-playbook is required."
 export ANSIBLE_CONFIG="$root/ansible.cfg"
 if [[ "$action" == hosts ]]; then
   [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
-  exec ansible-playbook -i "$2" "$root/playbooks/hosts.yml"
+  exec ansible-playbook -i "$2" "$root/playbooks/ccf-hosts-check.yml"
 fi
-if [[ "$action" == projects || "$action" == context || "$action" == access-profile || "$action" == robot || "$action" == ensure-project ]]; then
+if [[ "$action" == projects || "$action" == context || "$action" == access-profile || "$action" == standalone-profile || "$action" == catalog || "$action" == catalogs || "$action" == catalog-app || "$action" == catalog-apps || "$action" == project-app || "$action" == project-apps || "$action" == repository || "$action" == repositories || "$action" == robot || "$action" == ensure-project ]]; then
   [[ $# -eq 2 && -f "$2" ]] || { usage; exit 2; }
   env_file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
   export CCF_AUTOMATION_ENV_FILE="$env_file"
+  operation_args=()
   case "$action" in
     robot) playbook=ccf-robot-user.yml ;;
-    ensure-project) playbook=ccf-project-ensure.yml ;;
-    *) playbook="ccf-$action.yml" ;;
+    ensure-project) playbook=ccf-project.yml ;;
+    access-profile) playbook=ccf-access-profile.yml ;;
+    standalone-profile) playbook=ccf-standalone-profile.yml ;;
+    catalog) playbook=ccf-catalog.yml ;;
+    catalogs) playbook=ccf-catalog.yml; operation_args=(-e ccf_catalog_action=list) ;;
+    catalog-app) playbook=ccf-catalog-app.yml ;;
+    catalog-apps) playbook=ccf-catalog-app.yml; operation_args=(-e ccf_catalog_app_action=list) ;;
+    project-app) playbook=ccf-project-app.yml ;;
+    project-apps) playbook=ccf-project-app.yml; operation_args=(-e ccf_project_app_action=list) ;;
+    repository) playbook=ccf-repository.yml ;;
+    repositories) playbook=ccf-repository.yml; operation_args=(-e ccf_repository_action=list) ;;
+    projects) playbook=ccf-project.yml; operation_args=(-e ccf_project_action=list) ;;
+    context) playbook=ccf-context.yml ;;
   esac
-  exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/$playbook"
+  exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/$playbook" "${operation_args[@]}"
 fi
 config=$2
 inventory=${3:-"$root/inventory/hosts.yml"}
@@ -32,23 +44,21 @@ inventory=${3:-"$root/inventory/hosts.yml"}
 common=(-i "$inventory" -e "@$config")
 case "$action" in
   project)
-    exec ansible-playbook "${common[@]}" "$root/playbooks/ccf-project.yml"
+    exec ansible-playbook "${common[@]}" -e ccf_project_action=inspect "$root/playbooks/ccf-project.yml"
     ;;
   preflight)
-    exec ansible-playbook "${common[@]}" "$root/playbooks/preflight.yml"
+    exec ansible-playbook "${common[@]}" "$root/playbooks/ccf-installer-prerequisites.yml"
     ;;
   validate|plan|apply|status)
     if [[ "$action" == apply ]]; then
-      [[ -t 0 ]] || { echo "Apply requires an interactive terminal." >&2; exit 1; }
-      printf 'Type apply to run the installer against the configured environment: ' >&2
-      read -r answer
-      [[ "$answer" == apply ]] || { echo "Cancelled." >&2; exit 1; }
+      echo "CCF installer apply is unavailable: effective security-group ingress cannot be verified before execution." >&2
+      exit 1
     fi
-    ansible-playbook "${common[@]}" "$root/playbooks/preflight.yml"
-    exec ansible-playbook "${common[@]}" -e "ccf_operation=$action" "$root/playbooks/ccf.yml"
+    ansible-playbook "${common[@]}" "$root/playbooks/ccf-installer-prerequisites.yml"
+    exec ansible-playbook "${common[@]}" -e "ccf_operation=$action" "$root/playbooks/ccf-installer.yml"
     ;;
   health)
-    exec ansible-playbook "${common[@]}" "$root/playbooks/health.yml"
+    exec ansible-playbook "${common[@]}" "$root/playbooks/ccf-cluster-health.yml"
     ;;
   *) usage; exit 2 ;;
 esac

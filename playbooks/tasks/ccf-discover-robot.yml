@@ -1,0 +1,30 @@
+---
+- name: Initialize robot-account listing
+  ansible.builtin.set_fact:
+    ccf_robots: []
+    ccf_robot_offset: 0
+    ccf_robot_total: -1
+    ccf_robot_page_count: 0
+    ccf_robot_done: false
+  no_log: true
+
+- name: Read robot accounts from the CCF API
+  ansible.builtin.include_tasks: ccf-list-robots.yml
+
+- name: Verify the full robot-account listing
+  ansible.builtin.assert:
+    that:
+      - ccf_robot_done
+      - ccf_robots | length == ccf_robot_total | int
+      - ccf_robots | map(attribute='userId') | unique | list | length == ccf_robots | length
+    fail_msg: CCF returned an incomplete or inconsistent robot-account listing.
+
+- name: Select robot by exact domain, organization and name
+  ansible.builtin.set_fact:
+    ccf_robot_matches: "{{ ccf_robots | selectattr('domainId', 'equalto', ccf_domain_id | int) | selectattr('organizationId', 'equalto', ccf_organization_id | int) | selectattr('name', 'equalto', ccf_robot_name) | list }}"
+  no_log: true
+
+- name: Reject ambiguous robot accounts
+  ansible.builtin.assert:
+    that: [ccf_robot_matches | length <= 1]
+    fail_msg: Multiple matching robot accounts exist; resolve the ambiguity before continuing.

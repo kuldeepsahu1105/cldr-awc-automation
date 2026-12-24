@@ -1,0 +1,127 @@
+---
+- name: Create or reuse a standalone VM profile
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Reject check mode
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for standalone-profile creation.
+
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: standalone_profile
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: Load SSH public key
+      ansible.builtin.import_tasks: tasks/ccf-prepare-ssh-key.yml
+
+    - name: Initialize standalone-profile inventory
+      ansible.builtin.set_fact:
+        ccf_standalone_profiles: []
+        ccf_standalone_offset: 0
+        ccf_standalone_total: -1
+        ccf_standalone_page_count: 0
+        ccf_standalone_done: false
+      no_log: true
+
+    - name: Read standalone-profile inventory
+      ansible.builtin.include_tasks: tasks/ccf-list-standalone-profiles.yml
+
+    - name: Verify the complete inventory
+      ansible.builtin.assert:
+        that:
+          - ccf_standalone_done
+          - ccf_standalone_profiles | length == ccf_standalone_total | int
+          - ccf_standalone_profiles | map(attribute='id') | unique | list | length == ccf_standalone_profiles | length
+        fail_msg: CCF returned an incomplete or inconsistent standalone-profile inventory.
+
+    - name: Select the exact standalone profile
+      ansible.builtin.set_fact:
+        ccf_standalone_matches: "{{ ccf_standalone_profiles | selectattr('organizationId', 'equalto', ccf_organization_id | int) | selectattr('name', 'equalto', ccf_standalone_name) | list }}"
+      no_log: true
+
+    - name: Reject ambiguous standalone profiles
+      ansible.builtin.assert:
+        that: [ccf_standalone_matches | length <= 1]
+        fail_msg: Multiple standalone profiles have this name in the selected organization.
+
+    - name: Verify an existing profile
+      ansible.builtin.assert:
+        that:
+          - ccf_standalone_matches[0].id | int > 0
+          - ccf_standalone_matches[0].isLocked | default(true) is sameas false
+          - ccf_standalone_matches[0].publicKey | default('', true) | trim == ccf_ssh_key
+        fail_msg: The existing profile is locked, invalid or uses a different SSH key. Resolve it explicitly before reuse.
+      when: ccf_standalone_matches | length == 1
+
+    - name: Create standalone profile
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/standaloneprofile/create"
+        method: POST
+        url_username: "{{ ccf_settings.access_key if ccf_settings.access_key | length > 0 else omit }}"
+        url_password: "{{ ccf_settings.secret_key if ccf_settings.access_key | length > 0 else omit }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else {} }}"
+        body_format: json
+        body:
+          name: "{{ ccf_standalone_name }}"
+          publicKey: "{{ ccf_ssh_key }}"
+          organizationId: "{{ ccf_organization_id | int }}"
+          securityGroups: []
+        validate_certs: true
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        follow_redirects: none
+        status_code: 200
+        timeout: 20
+      register: ccf_standalone_create
+      failed_when: false
+      changed_when: ccf_standalone_create.status | default(-1) | int == 200 and not (ccf_standalone_create.json.isError | default(true))
+      no_log: true
+      when: ccf_standalone_matches | length == 0
+
+    - name: Require a successful standalone-profile creation
+      ansible.builtin.assert:
+        that:
+          - ccf_standalone_create.status | default(-1) | int == 200
+          - ccf_standalone_create.json.isError | default(true) is sameas false
+          - ccf_standalone_create.json.id | default(0, true) | int > 0
+        fail_msg: "Standalone-profile creation failed or was uncertain (HTTP {{ ccf_standalone_create.status | default(-1) }}). Inspect CCF before retrying."
+      when: ccf_standalone_matches | length == 0
+
+    - name: Reset standalone-profile inventory after creation
+      ansible.builtin.set_fact:
+        ccf_standalone_profiles: []
+        ccf_standalone_offset: 0
+        ccf_standalone_total: -1
+        ccf_standalone_page_count: 0
+        ccf_standalone_done: false
+      when: ccf_standalone_matches | length == 0
+      no_log: true
+
+    - name: Read standalone profiles after creation
+      ansible.builtin.include_tasks: tasks/ccf-list-standalone-profiles.yml
+      when: ccf_standalone_matches | length == 0
+
+    - name: Verify the created standalone profile
+      ansible.builtin.assert:
+        that:
+          - ccf_standalone_done
+          - ccf_standalone_profiles | length == ccf_standalone_total | int
+          - ccf_standalone_profiles | map(attribute='id') | unique | list | length == ccf_standalone_profiles | length
+          - ccf_standalone_profiles | selectattr('id', 'equalto', ccf_standalone_create.json.id | int) | selectattr('name', 'equalto', ccf_standalone_name) | selectattr('organizationId', 'equalto', ccf_organization_id | int) | selectattr('publicKey', 'equalto', ccf_ssh_key) | selectattr('isLocked', 'sameas', false) | list | length == 1
+        fail_msg: Profile creation was accepted but could not be verified. Inspect CCF before retrying.
+      when: ccf_standalone_matches | length == 0
+
+    - name: Report standalone-profile outcome
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Created standalone profile ' ~ ccf_standalone_name ~ ' with ID ' ~ (ccf_standalone_create.json.id | string)
+             if ccf_standalone_matches | length == 0 else
+             'Reused standalone profile ' ~ ccf_standalone_name ~ ' with ID ' ~ (ccf_standalone_matches[0].id | string) }}

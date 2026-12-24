@@ -1,0 +1,16 @@
+---
+# Remove AWC-managed experience clusters before running this workflow.
+# This deletes every Kubernetes server and the CCF project; shared resources
+# and the local kubeconfig are retained. The selected CCF user or robot needs
+# permission to uninstall project applications and delete servers and projects.
+ccf_awc_project_name: example-awc
+# Pass the same exact name explicitly when invoking the playbook:
+# -e awc_teardown_confirm_project=example-awc
+# Review the printed server list and independently verify each server belongs
+# to this project, then pass the exact IDs in your protected variables:
+# awc_teardown_confirm_node_ids: [101, 102, 103]
+# awc_release_name: anywhere-cloud
+# awc_namespace: awc-core
+# Set only after inspecting a failed uninstall; this permits server deletion
+# without confirming AWC was removed.
+# awc_teardown_continue_on_uninstall_failure: true

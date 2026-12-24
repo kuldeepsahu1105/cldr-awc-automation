@@ -6,9 +6,9 @@ import re
 import shlex
 import sys
 
-def read_env(path):
+def parse_env(text):
     values = {}
-    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for number, line in enumerate(text.splitlines(), 1):
         try:
             parts = shlex.split(line, comments=True)
         except ValueError:
@@ -26,6 +26,10 @@ def read_env(path):
             raise ValueError(f"Duplicate setting {key} on line {number}")
         values[key] = value
     return values
+
+
+def read_env(path):
+    return parse_env(Path(path).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

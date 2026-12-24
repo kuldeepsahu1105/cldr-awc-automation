@@ -45,10 +45,12 @@ else:
         self.env = os.environ.copy()
         for key in ("CCF_API_URL", "CCF_DOMAIN", "CCF_EMAIL", "CCF_PASSWORD",
                     "CCF_ACCESS_KEY", "CCF_SECRET_KEY", "CCF_CA_FILE", "CCF_ORGANIZATION",
-                    "CCF_ACCESS_PROFILE_NAME", "CCF_SSH_USER", "CCF_SSH_PUBLIC_KEY",
-                    "CCF_SSH_PUBLIC_KEY_FILE", "CCF_ROBOT_NAME", "CCF_ROBOT_SCOPES",
-                    "CCF_ROBOT_CREDENTIAL_DIR", "CCF_PROJECT_NAME",
-                    "CCF_CLOUD_CREDENTIAL_NAME", "AWC_ENV_FILE", "PREFIX"):
+                    "CCF_ACCESS_PROFILE_NAME", "CCF_ACCESS_ALLOWED_HOSTS", "EXTERNAL_CIDRS", "CCF_SSH_USER", "CCF_SSH_PUBLIC_KEY",
+                    "CCF_SSH_PUBLIC_KEY_FILE", "CCF_SSH_KEY_DIR", "CCF_ROBOT_NAME", "CCF_ROBOT_SCOPES",
+                    "CCF_ROBOT_CREDENTIAL_DIR", "CCF_PROJECT_NAME", "CCF_PROJECT_MONITORING",
+                    "CCF_CLOUD_CREDENTIAL_NAME", "CCF_STANDALONE_PROFILE_NAME",
+                    "CCF_CATALOG_NAME", "CCF_CATALOG_DESCRIPTION",
+                    "AWC_ENV_FILE", "PREFIX"):
             self.env.pop(key, None)
         self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
         self.env["RECORD"] = str(self.record)
@@ -71,15 +73,44 @@ else:
     def test_plan_passes_config_and_kubeconfig_to_installer(self):
         result = self.run_cluster("plan")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Installer image: example.invalid/installer:test", result.stdout)
+        self.assertIn("Installer version: test", result.stdout)
         args = json.loads(self.record.read_text())
         self.assertIn(f"type=bind,src={self.config_dir},dst=/config", args)
         self.assertIn(f"type=bind,src={self.kubeconfig},dst=/root/.kube/config,readonly", args)
-        self.assertEqual(args[-2:], ["plan", "--non-interactive"])
+        self.assertEqual(args[-4:], ["--phase", "provision-infra", "--dry-run", "--non-interactive"])
+        self.assertIn("not a saved Terraform plan", result.stdout)
 
-    def test_apply_requires_terminal(self):
+    def test_installer_version_handles_registry_port_and_digest(self):
+        config = json.loads(self.config.read_text())
+        config["ccf_install_image"] = "example.invalid:5000/installer:2.0.0-b.27@sha256:1234"
+        self.config.write_text(json.dumps(config))
+        result = self.run_cluster("plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Installer image: " + config["ccf_install_image"], result.stdout)
+        self.assertIn("Installer version: 2.0.0-b.27", result.stdout)
+
+        config["ccf_install_image"] = "example.invalid:5000/installer@sha256:1234"
+        self.config.write_text(json.dumps(config))
+        result = self.run_cluster("plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Installer version: not specified", result.stdout)
+
+    def test_apply_blocks_unverified_security_group_ingress(self):
         result = self.run_cluster("apply")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("interactive terminal", result.stderr)
+        self.assertIn("security-group ingress cannot be verified", result.stderr)
+        self.assertFalse(self.record.exists())
+
+    def test_direct_installer_apply_blocks_unverified_security_group_ingress(self):
+        result = subprocess.run(
+            ["ansible-playbook", "-i", "inventory/hosts.yml",
+             "-e", f"@{self.config}", "-e", "ccf_operation=apply",
+             "playbooks/ccf-installer.yml"],
+            cwd=ROOT, env=self.env, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("security-group ingress cannot be verified", result.stdout)
         self.assertFalse(self.record.exists())
 
     def test_interactive_menu_and_noninteractive_guard(self):
@@ -108,7 +139,7 @@ else:
             text=True, capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Use ./ccf", result.stderr)
+        self.assertIn("Usage:", result.stderr)
         result = subprocess.run(
             ["bash", str(ROOT / "ccf"), "projects", "--env", "ignored"],
             cwd=ROOT, env=self.env, text=True, capture_output=True,
@@ -126,6 +157,7 @@ with open(os.environ["RECORD"], "w") as f:
     f.write(os.environ["CCF_AUTOMATION_ENV_FILE"])
 """)
         master, slave = pty.openpty()
+        process = None
         try:
             process = subprocess.Popen(
                 ["bash", str(ROOT / "ccf")], cwd=ROOT, env=env,
@@ -133,12 +165,30 @@ with open(os.environ["RECORD"], "w") as f:
             )
             os.close(slave)
             slave = None
+            chunks = []
+
+            def read_output():
+                try:
+                    while True:
+                        chunk = os.read(master, 8192)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                except OSError:
+                    pass
+
+            reader = threading.Thread(target=read_output, daemon=True)
+            reader.start()
             os.write(master, b"1\n0\n")
             self.assertEqual(process.wait(timeout=10), 0)
-            output = os.read(master, 8192).decode()
+            reader.join(timeout=2)
+            output = b"".join(chunks).decode()
             self.assertNotIn("Configuration file", output)
             self.assertEqual(self.record.read_text(), str(env_file))
         finally:
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait()
             if slave is not None:
                 os.close(slave)
             os.close(master)
@@ -167,16 +217,40 @@ with open(os.environ["RECORD"], "w") as f:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertFalse(self.record.exists())
 
-    def test_legacy_and_stage_selection_are_forwarded(self):
+    def test_legacy_and_stage_selection_are_rejected(self):
         config = json.loads(self.config.read_text())
         config.update(ccf_stack="legacy", ccf_stages=["infra", "k8s"],
                       ccf_docker_platform="linux/amd64")
         self.config.write_text(json.dumps(config))
         result = self.run_cluster("plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsupported installer operation, stack, stage selection or preview phase", result.stdout)
+        self.assertFalse(self.record.exists())
+
+    def test_installer_preview_selects_native_phase(self):
+        config = json.loads(self.config.read_text())
+        config["ccf_installer_phase"] = "cluster-vars"
+        self.config.write_text(json.dumps(config))
+        result = self.run_cluster("plan")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         args = json.loads(self.record.read_text())
-        self.assertEqual(args[-5:], ["plan", "infra", "k8s", "--non-interactive", "--legacy"])
-        self.assertEqual(args[args.index("--platform") + 1], "linux/amd64")
+        self.assertEqual(args[-4:], ["--phase", "cluster-vars", "--dry-run", "--non-interactive"])
+        self.assertIn("not a saved Terraform plan", result.stdout)
+
+        config["ccf_installer_phase"] = "unknown"
+        self.config.write_text(json.dumps(config))
+        self.record.unlink()
+        result = self.run_cluster("plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.record.exists())
+
+    def test_unsupported_installer_commands_fail_without_running_image(self):
+        for action in ("validate", "status"):
+            with self.subTest(action=action):
+                result = self.run_cluster(action)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("does not provide a standalone", result.stdout)
+                self.assertFalse(self.record.exists())
 
     def test_existing_ccf_project_identity_and_authentication(self):
         path = Path(self.tmp.name)
@@ -405,7 +479,7 @@ with open(os.environ["RECORD"], "w") as f:
              "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        state = {"profiles": [], "users": [], "writes": []}
+        state = {"profiles": [], "users": [], "hosts": [], "writes": []}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def respond(self, obj, status=200):
@@ -430,7 +504,14 @@ with open(os.environ["RECORD"], "w") as f:
                 if self.path == "/api/v1/accessprofiles/create":
                     state["profiles"].append({"id": 42, "name": body["name"], "organizationId": body["organizationId"], "isLocked": False})
                     state["users"] = [{"id": 21, **body["sshUsers"][0]}]
+                    state["hosts"] = [{"id": index + 1, "accessProfileId": 42,
+                                       "accessProfileName": body["name"], **host}
+                                      for index, host in enumerate(body.get("allowedHosts", []))]
                     self.respond({"id": "42", "status": 200, "isError": False})
+                elif self.path == "/api/v1/allowedhost/create":
+                    state["hosts"].append({"id": len(state["hosts"]) + 1,
+                                           "accessProfileName": "team-awc-node-ssh", **body})
+                    self.respond({"id": str(len(state["hosts"])), "status": 200, "isError": False})
                 elif self.path == "/api/v1/sshusers/edit":
                     state["users"] = [{"id": body["id"], "name": body["name"], "sshPublicKey": body["sshPublicKey"]}]
                     self.respond({})
@@ -462,6 +543,11 @@ with open(os.environ["RECORD"], "w") as f:
                                   "nextOffset": offset + len(page) if more else None})
                 elif query.path == "/api/v1/sshusers/list/42":
                     self.respond(state["users"])
+                elif query.path == "/api/v1/allowedhost/list/42":
+                    params = urllib.parse.parse_qs(query.query)
+                    offset = int(params["Offset"][0])
+                    self.respond({"data": state["hosts"][offset:offset + 1],
+                                  "totalCount": len(state["hosts"])})
                 else:
                     self.respond({}, 404)
 
@@ -499,16 +585,53 @@ with open(os.environ["RECORD"], "w") as f:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Check mode is not supported", result.stdout)
         self.assertEqual(state["writes"], [])
+        injected = path / "injected"
+        env["CCF_ACCESS_ALLOWED_HOSTS"] = f"$(touch {injected})"
         result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must contain a JSON list", result.stdout)
+        self.assertFalse(injected.exists())
+        self.assertEqual(state["writes"], [])
+        env.pop("CCF_ACCESS_ALLOWED_HOSTS")
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("require explicit restricted", result.stdout)
+        self.assertEqual(state["writes"], [])
+        initial_env = env_file.read_text()
+        env_file.write_text(initial_env + 'EXTERNAL_CIDRS="192.0.2.0/24"\n')
+        result = subprocess.run(["bash", str(ROOT / "ccf"), "access-profile"],
+                                cwd=ROOT, env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([entry[0] for entry in state["writes"]], ["/api/v1/accessprofiles/create"])
         self.assertEqual(state["writes"][0][1]["name"], "team-awc-node-ssh")
+        self.assertEqual(state["writes"][0][1]["allowedHosts"],
+                         [{"ipAddress": "192.0.2.0", "maskBits": 24, "description": None}])
         self.assertEqual(state["users"][0]["name"], "awcadmin")
         self.assertNotIn("private-password", result.stdout + result.stderr)
         self.assertNotIn("private-token", result.stdout + result.stderr)
+        env["EXTERNAL_CIDRS"] = "198.51.100.0/24"
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("outside the common ingress CIDRs", result.stdout)
+        self.assertEqual(len(state["writes"]), 1)
+        env.pop("EXTERNAL_CIDRS")
+        env_file.write_text(initial_env)
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(state["writes"]), 1)
+        env["CCF_ACCESS_ALLOWED_HOSTS"] = "invalid"
+        result = subprocess.run(command + ["-e", json.dumps({
+            "ccf_access_allowed_hosts": [{"cidr": "192.0.2.0/24"}]})],
+            cwd=ROOT, env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(state["writes"]), 1)
+        env.pop("CCF_ACCESS_ALLOWED_HOSTS")
+        state["hosts"][0]["maskBits"] = 0
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unrestricted", result.stdout)
+        self.assertEqual(len(state["writes"]), 1)
+        state["hosts"][0]["maskBits"] = 24
         state["users"] = []
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -536,6 +659,15 @@ with open(os.environ["RECORD"], "w") as f:
         result = run()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Multiple matching SSH users", result.stdout)
+        self.assertEqual(len(state["writes"]), writes_before)
+        state["users"].pop()
+        env["CCF_SSH_PUBLIC_KEY"] = ""
+        env["CCF_SSH_KEY_DIR"] = str(path / "scoped-ssh")
+        previous_key = state["users"][0]["sshPublicKey"]
+        result = run()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("generated keys never replace an existing key", result.stdout)
+        self.assertEqual(state["users"][0]["sshPublicKey"], previous_key)
         self.assertEqual(len(state["writes"]), writes_before)
 
     def test_robot_creation_persistence_reuse_and_uncertain_failure(self):
@@ -650,7 +782,9 @@ with open(os.environ["RECORD"], "w") as f:
         self.assertEqual(state["creates"], 0)
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        credentials = Path(env["CCF_ROBOT_CREDENTIAL_DIR"]) / "team-awc-robot-org-7.json"
+        credential_files = list(Path(env["CCF_ROBOT_CREDENTIAL_DIR"]).glob("team-awc-robot-org-7-*.json"))
+        self.assertEqual(len(credential_files), 1)
+        credentials = credential_files[0]
         pending = credentials.with_name(credentials.name + ".pending")
         self.assertEqual(credentials.stat().st_mode & 0o777, 0o600)
         self.assertEqual(credentials.parent.stat().st_mode & 0o777, 0o700)
@@ -662,6 +796,13 @@ with open(os.environ["RECORD"], "w") as f:
         result = run()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(state["creates"], 1)
+        legacy = credentials.parent / "team-awc-robot-org-7.json"
+        credentials.rename(legacy)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(state["creates"], 1)
+        self.assertFalse(credentials.exists())
+        legacy.rename(credentials)
         credentials.chmod(0o644)
         result = run()
         self.assertNotEqual(result.returncode, 0)

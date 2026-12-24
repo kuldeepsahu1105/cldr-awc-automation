@@ -1,0 +1,411 @@
+---
+- name: Configure identity services
+  hosts: idp_grp
+  become: true
+  gather_facts: true
+  vars:
+    shared_identity_dir: /etc/shared-identity
+    shared_identity_validate_certs: true
+    shared_keycloak_saml_attributes:
+      saml_idp_initiated_sso_url_name: awc-sso
+      saml_assertion_consumer_url_post: "https://knox.{{ shared_awc_domain }}/gateway/knox-cdpsso/api/v1/websso?pac4jCallback=true&client_name=SAML2Client"
+      saml_name_id_format: username
+      saml.force.post.binding: "true"
+      saml.authnstatement: "true"
+      saml_force_name_id_format: "false"
+      saml.onetimeuse.condition: "false"
+      saml.server.signature: "true"
+      saml.assertion.signature: "true"
+      saml.signature.algorithm: RSA_SHA256
+      saml_signature_canonicalization_method: "http://www.w3.org/2001/10/xml-exc-c14n#"
+      saml.server.signature.keyinfo.xmlSigKeyInfoKeyNameTransformer: NONE
+      saml.client.signature: "false"
+      saml.encrypt: "false"
+    shared_keycloak_saml_mappers:
+      - name: username
+        protocol: saml
+        protocolMapper: saml-user-property-mapper
+        config: {user.attribute: username, attribute.name: username, attribute.nameformat: Basic}
+      - name: emailMapper
+        protocol: saml
+        protocolMapper: saml-user-property-mapper
+        config: {user.attribute: email, attribute.name: email, attribute.nameformat: Basic}
+      - name: groups
+        protocol: saml
+        protocolMapper: saml-group-membership-mapper
+        config: {single: "true", attribute.name: groups, attribute.nameformat: Basic}
+  tasks:
+    - name: Validate bind addresses
+      ansible.builtin.assert:
+        that:
+          - shared_identity_bind_address | default('127.0.0.1') | shared_ipv4
+          - shared_ldap_bind_address | default('127.0.0.1') | shared_ipv4
+        fail_msg: Identity bind addresses must be valid IPv4 addresses.
+      tags: [validate]
+
+    - name: Validate identity configuration
+      ansible.builtin.assert:
+        that:
+          - shared_ldap_enabled | default(true) | bool or shared_keycloak_enabled | default(true) | bool
+          - shared_identity_cert_file | default('') | length > 0
+          - shared_identity_key_file | default('') | length > 0
+          - not (shared_ldap_enabled | default(true) | bool) or (shared_ldap_domain | default('') is match('^[A-Za-z0-9.-]+$') and shared_ldap_base_dn | default('') | length > 0 and shared_ldap_admin_password | default('') | length > 0 and shared_ldap_hostname | default('') is match('^[A-Za-z0-9.-]+$'))
+          - not (shared_keycloak_enabled | default(true) | bool) or (shared_keycloak_hostname | default('') is match('^[A-Za-z0-9.-]+$') and shared_keycloak_admin_user | default('') | length > 0 and shared_keycloak_admin_password | default('') | length > 0 and shared_keycloak_realm | default('') | length > 0 and shared_awc_domain | default('') is match('^[A-Za-z0-9.-]+$'))
+          - not (shared_ldap_enabled | default(true) | bool and shared_keycloak_enabled | default(true) | bool) or shared_ldap_hostname != shared_keycloak_hostname
+          - not (shared_keycloak_enabled | default(true) | bool and shared_keycloak_ldap_enabled | default(false) | bool) or (shared_ldap_base_dn | default('') | length > 0 and shared_ldap_admin_password | default('') | length > 0 and (shared_ldap_enabled | default(true) | bool or shared_ldap_connection_url | default('') is match('^ldaps?://')))
+          - shared_ldap_connection_url is not defined or shared_ldap_connection_url is match('^ldaps?://[^/\\s]+$')
+          - ansible_os_family in ['Debian', 'RedHat']
+        fail_msg: Supply the enabled services' required settings and TLS credentials.
+      no_log: true
+      tags: [validate]
+
+    - name: Inspect existing LDAP container
+      community.docker.docker_container_info:
+        name: shared-openldap
+      register: shared_ldap_existing
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Check existing LDAP bootstrap settings
+      ansible.builtin.set_fact:
+        shared_ldap_bootstrap_matches: >-
+          {{ not shared_ldap_existing.exists or
+             (('LDAP_DOMAIN=' ~ shared_ldap_domain) in shared_ldap_existing.container.Config.Env and
+              ('LDAP_BASE_DN=' ~ shared_ldap_base_dn) in shared_ldap_existing.container.Config.Env and
+              ('LDAP_ADMIN_PASSWORD=' ~ shared_ldap_admin_password) in shared_ldap_existing.container.Config.Env) }}
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Reject LDAP bootstrap setting changes
+      ansible.builtin.assert:
+        that: [shared_ldap_bootstrap_matches]
+        fail_msg: LDAP bootstrap settings differ from the existing container; migrate the persistent directory and credentials explicitly.
+      when: shared_ldap_enabled | default(true) | bool
+
+    - name: Inspect existing Keycloak container
+      community.docker.docker_container_info:
+        name: shared-keycloak
+      register: shared_keycloak_existing
+      when: shared_keycloak_enabled | default(true) | bool
+      no_log: true
+
+    - name: Check existing Keycloak bootstrap settings
+      ansible.builtin.set_fact:
+        shared_keycloak_bootstrap_matches: >-
+          {{ not shared_keycloak_existing.exists or
+             (('KC_BOOTSTRAP_ADMIN_USERNAME=' ~ shared_keycloak_admin_user) in shared_keycloak_existing.container.Config.Env and
+              ('KC_BOOTSTRAP_ADMIN_PASSWORD=' ~ shared_keycloak_admin_password) in shared_keycloak_existing.container.Config.Env) }}
+      when: shared_keycloak_enabled | default(true) | bool
+      no_log: true
+
+    - name: Reject Keycloak bootstrap credential changes
+      ansible.builtin.assert:
+        that: [shared_keycloak_bootstrap_matches]
+        fail_msg: Keycloak bootstrap credentials differ from the existing container; rotate the persistent account explicitly.
+      when: shared_keycloak_enabled | default(true) | bool
+
+    - name: Create protected identity configuration directory
+      ansible.builtin.file:
+        path: "{{ shared_identity_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Install identity TLS certificate
+      ansible.builtin.copy:
+        src: "{{ shared_identity_cert_file }}"
+        dest: "{{ shared_identity_dir }}/tls.crt"
+        mode: "0644"
+      register: shared_identity_cert
+
+    - name: Install identity TLS private key
+      ansible.builtin.copy:
+        src: "{{ shared_identity_key_file }}"
+        dest: "{{ shared_identity_dir }}/tls.key"
+        mode: "0600"
+      register: shared_identity_key
+      no_log: true
+
+    - name: Create identity container network
+      community.docker.docker_network:
+        name: shared-identity
+        state: present
+        appends: true
+      when: shared_ldap_enabled | default(true) | bool
+
+    - name: Create LDAP certificate directory
+      ansible.builtin.file:
+        path: "{{ shared_identity_dir }}/ldap-certs"
+        state: directory
+        mode: "0700"
+      when: shared_ldap_enabled | default(true) | bool
+
+    - name: Install LDAP certificate
+      ansible.builtin.copy:
+        src: "{{ shared_identity_cert_file }}"
+        dest: "{{ shared_identity_dir }}/ldap-certs/tls.crt"
+        mode: "0644"
+      register: shared_ldap_cert
+      when: shared_ldap_enabled | default(true) | bool
+
+    - name: Install LDAP private key
+      ansible.builtin.copy:
+        src: "{{ shared_identity_key_file }}"
+        dest: "{{ shared_identity_dir }}/ldap-certs/tls.key"
+        mode: "0600"
+      register: shared_ldap_key
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Run OpenLDAP
+      community.docker.docker_container:
+        name: shared-openldap
+        image: "{{ shared_ldap_image | default('osixia/openldap:1.5.0') }}"
+        restart_policy: unless-stopped
+        state: started
+        env:
+          LDAP_ORGANISATION: "{{ shared_ldap_organization | default('Shared Services') }}"
+          LDAP_DOMAIN: "{{ shared_ldap_domain }}"
+          LDAP_BASE_DN: "{{ shared_ldap_base_dn }}"
+          LDAP_ADMIN_PASSWORD: "{{ shared_ldap_admin_password }}"
+          LDAP_TLS: "true"
+          LDAP_TLS_CRT_FILENAME: tls.crt
+          LDAP_TLS_KEY_FILENAME: tls.key
+          LDAP_TLS_CA_CRT_FILENAME: tls.crt
+          LDAP_TLS_VERIFY_CLIENT: never
+        published_ports:
+          - "{{ shared_ldap_bind_address | default('127.0.0.1') }}:389:389"
+          - "{{ shared_ldap_bind_address | default('127.0.0.1') }}:636:636"
+          - "127.0.0.1:1389:389"
+        networks: [{name: shared-identity}]
+        volumes:
+          - shared-openldap-data:/var/lib/ldap
+          - shared-openldap-config:/etc/ldap/slapd.d
+          - "{{ shared_identity_dir }}/ldap-certs:/container/service/slapd/assets/certs"
+        recreate: "{{ shared_ldap_cert.changed or shared_ldap_key.changed }}"
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Run LDAP administration UI
+      community.docker.docker_container:
+        name: shared-ldap-ui
+        image: "{{ shared_ldap_ui_image | default('phpldapadmin/phpldapadmin:2.3.12') }}"
+        restart_policy: unless-stopped
+        state: started
+        env:
+          SERVER_NAME: ":8080"
+          LDAP_HOST: shared-openldap
+          LDAP_PORT: "389"
+          LDAP_SSL: "false"
+          LDAP_TLS: "false"
+          LDAP_USERNAME: "cn=admin,{{ shared_ldap_base_dn }}"
+          LDAP_PASSWORD: "{{ shared_ldap_admin_password }}"
+          SESSION_DRIVER: file
+        published_ports: ["127.0.0.1:8081:8080"]
+        networks: [{name: shared-identity}]
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Run Keycloak
+      community.docker.docker_container:
+        name: shared-keycloak
+        image: "{{ shared_keycloak_image | default('quay.io/keycloak/keycloak:26.3.5') }}"
+        command: [start, --http-enabled=true, --proxy-headers=xforwarded]
+        restart_policy: unless-stopped
+        state: started
+        env:
+          KC_HOSTNAME: "https://{{ shared_keycloak_hostname }}"
+          KC_BOOTSTRAP_ADMIN_USERNAME: "{{ shared_keycloak_admin_user }}"
+          KC_BOOTSTRAP_ADMIN_PASSWORD: "{{ shared_keycloak_admin_password }}"
+        published_ports: ["127.0.0.1:8082:8080"]
+        volumes: ["shared-keycloak-data:/opt/keycloak/data"]
+        networks: "{{ [{'name': 'shared-identity'}] if shared_ldap_enabled | default(true) | bool else omit }}"
+      when: shared_keycloak_enabled | default(true) | bool
+      no_log: true
+
+    - name: Configure the identity HTTPS proxy
+      ansible.builtin.template:
+        src: templates/shared-identity.Caddyfile.j2
+        dest: "{{ shared_identity_dir }}/Caddyfile"
+        mode: "0600"
+      register: shared_identity_proxy_config
+
+    - name: Run the identity HTTPS proxy
+      community.docker.docker_container:
+        name: shared-identity-proxy
+        image: "{{ shared_caddy_image | default('caddy:2.10.2') }}"
+        network_mode: host
+        restart_policy: unless-stopped
+        state: started
+        volumes:
+          - "{{ shared_identity_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro"
+          - "{{ shared_identity_dir }}/tls.crt:/etc/caddy/tls.crt:ro"
+          - "{{ shared_identity_dir }}/tls.key:/etc/caddy/tls.key:ro"
+          - shared-caddy-data:/data
+        recreate: "{{ shared_identity_proxy_config.changed or shared_identity_cert.changed or shared_identity_key.changed }}"
+
+    - name: Install LDAP client library
+      ansible.builtin.package:
+        name: python3-ldap
+        state: present
+      when: shared_ldap_enabled | default(true) | bool
+
+    - name: Ensure LDAP administrator entry
+      community.general.ldap_entry:
+        server_uri: ldap://127.0.0.1:1389
+        bind_dn: "cn=admin,{{ shared_ldap_base_dn }}"
+        bind_pw: "{{ shared_ldap_admin_password }}"
+        dn: "cn=admin,{{ shared_ldap_base_dn }}"
+        objectClass: [top, organizationalRole]
+        attributes: {cn: admin}
+      register: shared_ldap_admin
+      until: shared_ldap_admin is succeeded
+      retries: 12
+      delay: 5
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Ensure LDAP organizational units
+      community.general.ldap_entry:
+        server_uri: ldap://127.0.0.1:1389
+        bind_dn: "cn=admin,{{ shared_ldap_base_dn }}"
+        bind_pw: "{{ shared_ldap_admin_password }}"
+        dn: "{{ item.dn }}"
+        objectClass: [organizationalUnit]
+        attributes: {ou: "{{ item.name }}"}
+      loop: "{{ shared_ldap_organizational_units | default([]) }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Ensure LDAP groups
+      community.general.ldap_entry:
+        server_uri: ldap://127.0.0.1:1389
+        bind_dn: "cn=admin,{{ shared_ldap_base_dn }}"
+        bind_pw: "{{ shared_ldap_admin_password }}"
+        dn: "{{ item.dn }}"
+        objectClass: [top, groupOfNames]
+        attributes: {cn: "{{ item.name }}", member: "{{ item.members }}"}
+      loop: "{{ shared_ldap_groups | default([]) }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Ensure LDAP group members
+      community.general.ldap_attrs:
+        server_uri: ldap://127.0.0.1:1389
+        bind_dn: "cn=admin,{{ shared_ldap_base_dn }}"
+        bind_pw: "{{ shared_ldap_admin_password }}"
+        dn: "{{ item.dn }}"
+        attributes: {member: "{{ item.members }}"}
+        state: present
+      loop: "{{ shared_ldap_groups | default([]) }}"
+      loop_control: {label: "{{ item.name }}"}
+      when: shared_ldap_enabled | default(true) | bool
+      no_log: true
+
+    - name: Wait for Keycloak
+      ansible.builtin.uri:
+        url: "https://{{ shared_keycloak_hostname }}/realms/master"
+        validate_certs: "{{ shared_identity_validate_certs | bool }}"
+        ca_path: "{{ shared_identity_ca_path | default(omit) }}"
+        status_code: 200
+      register: shared_keycloak_ready
+      until: shared_keycloak_ready.status | default(0) == 200
+      retries: 60
+      delay: 15
+      delegate_to: localhost
+      become: false
+      when: shared_keycloak_enabled | default(true) | bool
+
+    - name: Ensure Keycloak realm
+      community.general.keycloak_realm:
+        auth_keycloak_url: "https://{{ shared_keycloak_hostname }}"
+        auth_realm: master
+        auth_username: "{{ shared_keycloak_admin_user }}"
+        auth_password: "{{ shared_keycloak_admin_password }}"
+        validate_certs: "{{ shared_identity_validate_certs | bool }}"
+        realm: "{{ shared_keycloak_realm }}"
+        enabled: true
+        state: present
+      delegate_to: localhost
+      become: false
+      environment: "{{ {'SSL_CERT_FILE': shared_identity_ca_path} if shared_identity_ca_path is defined else {} }}"
+      when: shared_keycloak_enabled | default(true) | bool
+      no_log: true
+
+    - name: Ensure AWC SAML client
+      community.general.keycloak_client:
+        auth_keycloak_url: "https://{{ shared_keycloak_hostname }}"
+        auth_realm: master
+        auth_username: "{{ shared_keycloak_admin_user }}"
+        auth_password: "{{ shared_keycloak_admin_password }}"
+        validate_certs: "{{ shared_identity_validate_certs | bool }}"
+        realm: "{{ shared_keycloak_realm }}"
+        client_id: "https://knox.{{ shared_awc_domain }}/gateway/awc-saml/api/v1/websso"
+        name: Anywhere Cloud SSO
+        protocol: saml
+        root_url: "https://console.{{ shared_awc_domain }}/gateway/awc-saml/api/v1/websso"
+        admin_url: "https://knox.{{ shared_awc_domain }}/gateway/knox-cdpsso/api/v1/websso?pac4jCallback=true&client_name=SAML2Client"
+        redirect_uris:
+          - "https://knox.{{ shared_awc_domain }}/gateway/knox-cdpsso/api/v1/websso*"
+          - "https://{{ shared_keycloak_hostname }}/resources/*"
+        web_origins: []
+        attributes: "{{ shared_keycloak_saml_attributes }}"
+        protocol_mappers: "{{ shared_keycloak_saml_mappers }}"
+        state: present
+      delegate_to: localhost
+      become: false
+      environment: "{{ {'SSL_CERT_FILE': shared_identity_ca_path} if shared_identity_ca_path is defined else {} }}"
+      when: shared_keycloak_enabled | default(true) | bool
+      no_log: true
+
+    - name: Ensure Keycloak LDAP federation
+      community.general.keycloak_user_federation:
+        auth_keycloak_url: "https://{{ shared_keycloak_hostname }}"
+        auth_realm: master
+        auth_username: "{{ shared_keycloak_admin_user }}"
+        auth_password: "{{ shared_keycloak_admin_password }}"
+        validate_certs: "{{ shared_identity_validate_certs | bool }}"
+        realm: "{{ shared_keycloak_realm }}"
+        name: shared-ldap
+        provider_id: ldap
+        bind_credential_update_mode: only_indirect
+        remove_unspecified_mappers: false
+        config:
+          enabled: true
+          vendor: other
+          connectionUrl: "{{ shared_ldap_connection_url | default('ldap://shared-openldap:389') }}"
+          authType: simple
+          bindDn: "cn=admin,{{ shared_ldap_base_dn }}"
+          bindCredential: "{{ shared_ldap_admin_password }}"
+          usersDn: "ou=users,{{ shared_ldap_base_dn }}"
+          usernameLDAPAttribute: uid
+          rdnLDAPAttribute: uid
+          uuidLDAPAttribute: entryUUID
+          krbPrincipalAttribute: ""
+          userObjectClasses: "inetOrgPerson, organizationalPerson"
+          editMode: READ_ONLY
+          importEnabled: true
+        state: present
+      register: shared_keycloak_federation
+      delegate_to: localhost
+      become: false
+      environment: "{{ {'SSL_CERT_FILE': shared_identity_ca_path} if shared_identity_ca_path is defined else {} }}"
+      when: shared_keycloak_enabled | default(true) | bool and shared_keycloak_ldap_enabled | default(false) | bool
+      no_log: true
+
+    - name: Ensure Keycloak LDAP group mapper
+      cldr.automation.keycloak_ldap_group_mapper:
+        api_url: "https://{{ shared_keycloak_hostname }}"
+        username: "{{ shared_keycloak_admin_user }}"
+        password: "{{ shared_keycloak_admin_password }}"
+        validate_certs: "{{ shared_identity_validate_certs | bool }}"
+        ca_path: "{{ shared_identity_ca_path | default(omit) }}"
+        realm: "{{ shared_keycloak_realm }}"
+        groups_dn: "{{ shared_ldap_groups_dn | default('ou=groups,' ~ shared_ldap_base_dn) }}"
+      delegate_to: localhost
+      become: false
+      when: shared_keycloak_enabled | default(true) | bool and shared_keycloak_ldap_enabled | default(false) | bool
+      no_log: true

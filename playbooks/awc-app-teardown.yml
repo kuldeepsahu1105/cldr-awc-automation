@@ -1,0 +1,26 @@
+---
+# Standalone teardown. Pass base and application variables with -e @file.yml.
+- name: Remove an AWC application cluster
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Remove or resume removal of the exact cluster
+      cldr.automation.awc_app_teardown:
+        api_url: "{{ awc_api_url | default('https://console.' ~ (awc_dns_cluster_domain | default(''))) }}"
+        token: "{{ awc_token | default(omit, true) }}"
+        client_id: "{{ awc_client_id | default(omit, true) }}"
+        client_secret: "{{ awc_client_secret | default(omit, true) }}"
+        admin_username: "{{ awc_admin_username | default(awc_ldap_username | default('admin')) if not (awc_token | default('') or awc_client_id | default('')) else omit }}"
+        admin_password: "{{ (awc_admin_password | default(awc_ldap_password | default(omit, true), true)) if not (awc_token | default('') or awc_client_id | default('')) else omit }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible application teardown') }}"
+        cluster_name: "{{ awc_app_cluster_name }}"
+        experience_name: "{{ awc_app_blueprint_name | default(omit, true) }}"
+        poll_interval: "{{ awc_app_poll_interval | default(30) }}"
+        poll_timeout: "{{ awc_app_poll_timeout | default(1800) }}"
+      register: app_teardown_result
+
+    - name: Show teardown outcome
+      ansible.builtin.debug:
+        msg: "{{ app_teardown_result.msg }}"

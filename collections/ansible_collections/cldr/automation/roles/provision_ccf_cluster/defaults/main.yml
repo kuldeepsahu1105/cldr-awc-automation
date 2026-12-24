@@ -1,0 +1,9 @@
+---
+ccf_cluster_master_count: 1
+ccf_cluster_worker_count: 3
+ccf_cluster_master_disk_gib: 100
+ccf_cluster_worker_disk_gib: 100
+ccf_cluster_bastion_disk_gib: 30
+ccf_cluster_health_retries: 30
+ccf_cluster_health_delay: 60
+ccf_cluster_pending_changes: false

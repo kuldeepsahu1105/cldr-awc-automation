@@ -1,0 +1,8 @@
+---
+namespace: cldr
+name: automation
+version: 0.1.0
+readme: README.md
+authors:
+  - CCF and AWC automation contributors
+description: Ansible modules for CCF and AWC automation.

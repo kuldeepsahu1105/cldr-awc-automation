@@ -1,0 +1,411 @@
+---
+- name: Install AWC through a CCF catalog
+  hosts: localhost
+  gather_facts: false
+  vars:
+    awc_catalog_mode: stable
+    awc_catalog_namespace: awc-core
+    awc_catalog_release: anywhere-cloud
+    awc_catalog_chart: anywhere-cloud
+    awc_catalog_version: ''
+    awc_catalog_gbn: ''
+    awc_catalog_release_api: https://release.eng.cloudera.com/api/images/image_urls
+    awc_catalog_cert_manager_namespace: ccf-cert-manager
+    awc_catalog_certificate_profile_id: ''
+    awc_catalog_marketplace_enabled: true
+    awc_catalog_features:
+      strictAceRBAC: false
+      gatewayTLSListenerSet: false
+      crossCluster: false
+      managedOperatorNamespaces: false
+      workloadDelegation: true
+      childNamespaceDelegation: true
+      knoxTrustedIssuer: true
+      uniqueKnoxServiceNames: false
+      podSecurityAdmission: false
+    awc_catalog_console_ca_file: ''
+    awc_catalog_console_port: 443
+    awc_catalog_internal_dns_resolver: ''
+    awc_catalog_registry_ca_file: ''
+    awc_catalog_release_ca_file: ''
+    awc_catalog_registry_token_hosts: []
+    awc_catalog_registry_host: ''
+    awc_catalog_image_registry_host: ''
+    awc_catalog_registry_default: ''
+    awc_catalog_registry_internal: ''
+    awc_catalog_registry_auths: {}
+    awc_catalog_console_retries: 60
+    awc_catalog_console_delay: 10
+  tasks:
+    - name: Reject unsupported check mode
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Catalog installation does not support check mode.
+
+    - name: Load CCF settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: catalog
+
+    - name: Select AWC robot credentials
+      ansible.builtin.set_fact:
+        awc_catalog_effective_robot_access_key: "{{ awc_ccf_robot_credentials.access_key if awc_ccf_robot_credentials is defined else awc_catalog_robot_access_key | default('') }}"
+        awc_catalog_effective_robot_secret_key: "{{ awc_ccf_robot_credentials.secret_key if awc_ccf_robot_credentials is defined else awc_catalog_robot_secret_key | default('') }}"
+      no_log: true
+
+    - name: Validate catalog installation inputs
+      ansible.builtin.assert:
+        that:
+          - awc_catalog_mode in ['stable', 'nightly']
+          - awc_catalog_kubeconfig | default('') | length > 0
+          - awc_catalog_project | default('') | length > 0
+          - awc_catalog_account_name | default('') | length > 0
+          - awc_catalog_effective_robot_access_key | length > 0
+          - awc_catalog_effective_robot_secret_key | length > 0
+          - awc_catalog_ldap_username | default('') | length > 0
+          - awc_catalog_ldap_password | default('') | length > 0
+          - awc_catalog_dns_credential_id | default('') | string is match('^[1-9][0-9]*$')
+          - awc_catalog_certificate_profile_id | string == '' or awc_catalog_certificate_profile_id | string is match('^[1-9][0-9]*$')
+          - awc_catalog_base_domain | default('') is match('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$')
+          - awc_catalog_cluster_domain | default('') is match('^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$')
+          - awc_catalog_console_port | int >= 1
+          - awc_catalog_console_port | int <= 65535
+          - awc_catalog_registry_auths is mapping
+          - awc_catalog_registry_token_hosts is sequence
+          - awc_catalog_registry_token_hosts is not string
+          - not (awc_catalog_features.crossCluster | default(false) | bool) or (awc_catalog_features.strictAceRBAC | default(false) | bool)
+          - not (awc_catalog_marketplace_enabled | bool) or awc_catalog_marketplace_registry | default('') | length > 0
+          - ccf_settings.repository_name | length > 0
+          - awc_catalog_mode != 'stable' or ccf_settings.repository_url | length > 0 or awc_catalog_registry_host | length > 0
+          - awc_catalog_mode != 'nightly' or awc_catalog_release_api is match('^https://[^/@?#\\s]+/[^?#\\s]*$')
+        fail_msg: Invalid catalog installation inputs. Check the catalog example and feature dependencies.
+      no_log: true
+
+    - name: Validate an explicitly configured DNS resolver
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - >-
+            import ipaddress, sys; ipaddress.ip_address(sys.argv[1])
+          - "{{ awc_catalog_internal_dns_resolver }}"
+      changed_when: false
+      failed_when: awc_catalog_resolver_validation.rc != 0
+      register: awc_catalog_resolver_validation
+      when: awc_catalog_internal_dns_resolver | length > 0
+
+    - name: Check kubeconfig
+      ansible.builtin.stat:
+        path: "{{ awc_catalog_kubeconfig }}"
+      register: awc_catalog_kubeconfig_stat
+    - name: Require readable kubeconfig
+      ansible.builtin.assert:
+        that:
+          - awc_catalog_kubeconfig_stat.stat.isreg | default(false)
+          - awc_catalog_kubeconfig_stat.stat.readable | default(false)
+        fail_msg: The kubeconfig must be a readable regular file on the controller.
+
+    - name: Discover nightly build when not explicitly selected
+      ansible.builtin.set_fact:
+        awc_catalog_build: "{{ lookup('cloudera.infra.builddb', product='awc-core', tag='nightly_stable', describe=True) }}"
+      when: awc_catalog_mode == 'nightly' and awc_catalog_gbn | string | length == 0
+
+    - name: Resolve nightly build identifier
+      ansible.builtin.set_fact:
+        awc_catalog_build_id: "{{ awc_catalog_gbn if awc_catalog_gbn | string | length > 0 else awc_catalog_build.gbn }}"
+      when: awc_catalog_mode == 'nightly'
+
+    - name: Require a nightly build identifier
+      ansible.builtin.assert:
+        that: [awc_catalog_build_id | string | trim | length > 0]
+        fail_msg: Nightly build discovery returned an empty build identifier.
+      when: awc_catalog_mode == 'nightly'
+
+    - name: Resolve nightly chart metadata
+      ansible.builtin.uri:
+        url: "{{ awc_catalog_release_api }}?gbn={{ awc_catalog_build_id | urlencode }}&oci_type=charts"
+        method: GET
+        ca_path: "{{ awc_catalog_release_ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        status_code: 200
+        timeout: 20
+      register: awc_catalog_release_metadata
+      when: awc_catalog_mode == 'nightly'
+
+    - name: Select release metadata and version
+      ansible.builtin.set_fact:
+        awc_catalog_image: "{{ awc_catalog_release_metadata.json['anywhere-cloud'].images.dev.helm_oci_url if awc_catalog_mode == 'nightly' else '' }}"
+        awc_catalog_selected_version: "{{ awc_catalog_version if awc_catalog_version | length > 0 else (awc_catalog_release_metadata.json['anywhere-cloud'].images.dev.helm_oci_url.rsplit(':', 1)[1] if awc_catalog_mode == 'nightly' else '') }}"
+      no_log: true
+
+    - name: Resolve chart, image registries and pull credentials
+      ansible.builtin.set_fact:
+        awc_catalog_registry: "{{ awc_catalog_mode | cldr.automation.awc_catalog_registry(ccf_settings.repository_url, awc_catalog_image, awc_catalog_registry_host, awc_catalog_image_registry_host, awc_catalog_registry_default, awc_catalog_registry_internal, ccf_settings.repository_username, ccf_settings.repository_password, awc_catalog_registry_auths) }}"
+      no_log: true
+
+    - name: Record chart repository
+      ansible.builtin.set_fact:
+        awc_catalog_repository_url: "{{ awc_catalog_registry.chart }}"
+      no_log: true
+
+    - name: Read OCI tags when no stable version is specified
+      cldr.automation.awc_catalog_tags:
+        repository: "{{ awc_catalog_repository_url }}"
+        username: "{{ ccf_settings.repository_username | default(omit, true) }}"
+        password: "{{ ccf_settings.repository_password | default(omit, true) }}"
+        ca_path: "{{ awc_catalog_registry_ca_file | default(omit, true) }}"
+        token_hosts: "{{ awc_catalog_registry_token_hosts }}"
+      register: awc_catalog_tags
+      when: awc_catalog_mode == 'stable' and awc_catalog_selected_version | length == 0
+
+    - name: Select latest stable tag
+      ansible.builtin.set_fact:
+        awc_catalog_selected_version: "{{ awc_catalog_tags.tags | reject('match', '^sha256-') | list | sort | last | default('') }}"
+      when: awc_catalog_mode == 'stable' and awc_catalog_selected_version | length == 0
+      no_log: true
+
+    - name: Require a chart version
+      ansible.builtin.assert:
+        that: [awc_catalog_selected_version | length > 0]
+        fail_msg: No chart version was found; supply awc_catalog_version.
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: Read projects
+      cldr.automation.ccf_project:
+        api_url: "{{ ccf_settings.api_url }}"
+        action: list
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_projects
+
+    - name: Select project in the chosen organization
+      ansible.builtin.set_fact:
+        awc_catalog_project_matches: "{{ awc_catalog_projects.projects | selectattr('name', 'equalto', awc_catalog_project) | selectattr('organization_id', 'equalto', ccf_organization_id | int) | list }}"
+    - name: Require a unique project
+      ansible.builtin.assert:
+        that: [awc_catalog_project_matches | length == 1]
+        fail_msg: The project must exist uniquely within the selected organization.
+
+    - name: Check project DNS configuration
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/dns-cert/{{ awc_catalog_project_matches[0].id }}"
+        url_username: "{{ awc_catalog_effective_robot_access_key }}"
+        url_password: "{{ awc_catalog_effective_robot_secret_key }}"
+        force_basic_auth: true
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        status_code: 200
+        timeout: 20
+      register: awc_catalog_dns
+      no_log: true
+    - name: Require configured external DNS
+      ansible.builtin.assert:
+        that:
+          - awc_catalog_dns.json.externalDnsEnabled | default(false) | bool
+          - awc_catalog_dns.json.dnsCredentialId | default(0) | int == awc_catalog_dns_credential_id | int
+        fail_msg: Enable external DNS for the project with the requested DNS credential first.
+
+    - name: Ensure AWC namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ awc_catalog_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ awc_catalog_namespace }}"
+
+    - name: Ensure AWC bootstrap secrets
+      kubernetes.core.k8s:
+        kubeconfig: "{{ awc_catalog_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ item.name }}"
+            namespace: "{{ awc_catalog_namespace }}"
+          type: "{{ item.type }}"
+          data: "{{ item.data }}"
+      loop:
+        - name: awc-taikun-secrets
+          type: Opaque
+          data: "{{ {'TAIKUN_ACCESS_KEY': awc_catalog_effective_robot_access_key | b64encode, 'TAIKUN_SECRET_KEY': awc_catalog_effective_robot_secret_key | b64encode, 'TAIKUN_ACCOUNT_NAME': awc_catalog_account_name | b64encode, 'TAIKUN_API_HOST': (ccf_settings.api_url | urlsplit('netloc')) | b64encode, 'TAIKUN_PROJECT_ID': (awc_catalog_project_matches[0].id | string) | b64encode} | combine({'MARKETPLACE_REGISTRIES': awc_catalog_marketplace_registry | default('') | b64encode, 'MARKETPLACE_SYNC_INTERVAL': ('60' if awc_catalog_mode == 'nightly' else '300') | b64encode} if awc_catalog_marketplace_enabled | bool else {}) }}"
+        - name: ldap-bootstrap-credentials
+          type: Opaque
+          data:
+            username: "{{ awc_catalog_ldap_username | b64encode }}"
+            password: "{{ awc_catalog_ldap_password | b64encode }}"
+        - name: awc-console-registry-creds
+          type: kubernetes.io/dockerconfigjson
+          data:
+            registry-endpoint: "{{ awc_catalog_registry.image_host | b64encode }}"
+            .dockerconfigjson: "{{ {'auths': awc_catalog_registry.auths} | to_json | b64encode }}"
+      no_log: true
+
+    - name: Ensure CCF chart repository
+      cldr.automation.ccf_repository:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        name: "{{ ccf_settings.repository_name }}"
+        url: "{{ awc_catalog_repository_url }}"
+        username: "{{ ccf_settings.repository_username | default(omit, true) }}"
+        password: "{{ ccf_settings.repository_password | default(omit, true) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_repository
+
+    - name: Ensure CCF catalog
+      cldr.automation.ccf_catalog:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        name: "{{ ccf_catalog_name }}"
+        description: "{{ ccf_settings.catalog_description | default(omit, true) }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_catalog
+
+    - name: Read existing catalog applications
+      cldr.automation.ccf_catalog_app:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        catalog_id: "{{ awc_catalog_catalog.catalog_id | int }}"
+        action: list
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_existing_apps
+
+    - name: Find existing matching chart
+      ansible.builtin.set_fact:
+        awc_catalog_matching_apps: "{{ awc_catalog_existing_apps.applications | selectattr('name', 'equalto', awc_catalog_chart) | selectattr('repository_url', 'equalto', awc_catalog_repository_url) | list }}"
+
+    - name: Ensure chart is bound to the catalog
+      cldr.automation.ccf_catalog_app:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        catalog_id: "{{ awc_catalog_catalog.catalog_id | int }}"
+        repository_name: "{{ awc_catalog_repository.repository.name }}"
+        repository_url: "{{ awc_catalog_repository_url }}"
+        package_name: "{{ awc_catalog_chart }}"
+        version: "{{ awc_catalog_selected_version if awc_catalog_mode == 'nightly' or awc_catalog_matching_apps | length == 0 else omit }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_application
+
+    - name: Construct application values
+      ansible.builtin.set_fact:
+        awc_catalog_values:
+          global:
+            registryCredsSecret: awc-console-registry-creds
+            registries:
+              default: "{{ awc_catalog_registry.image_default }}"
+              internal: "{{ awc_catalog_registry.image_internal }}"
+          apiServerIp: "{{ '{{taikun_ingress}}' }}"
+          preInstallCheckSingleConsole: {enabled: false}
+          frontend: {nightlyMode: true}
+          dns:
+            certManagerNamespace: "{{ awc_catalog_cert_manager_namespace }}"
+            ccf: "{{ {'dnsCredentialId': awc_catalog_dns_credential_id | string} | combine({'certificateProfileId': awc_catalog_certificate_profile_id | string, 'consoleGatewayIssuerName': 'ccf-default'} if awc_catalog_certificate_profile_id | string | length > 0 else {}) }}"
+            baseDomain: "{{ awc_catalog_base_domain }}"
+            consoleDomain: "{{ awc_catalog_cluster_domain }}"
+          marketplace:
+            prereleaseLimit: 20
+            registries: "{{ [awc_catalog_marketplace_registry] if awc_catalog_marketplace_enabled | bool else [] }}"
+          privilegedEngines: [mistral, mistral-postgres, mistral-sandboxes]
+          features: "{{ awc_catalog_features }}"
+      no_log: true
+
+    - name: Install or reuse AWC project application
+      cldr.automation.ccf_project_app:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        project_id: "{{ awc_catalog_project_matches[0].id | int }}"
+        name: "{{ awc_catalog_release }}"
+        namespace: "{{ awc_catalog_namespace }}"
+        catalog_app_id: "{{ awc_catalog_application.application.id | int }}"
+        auto_sync: true
+        extra_values: "{{ awc_catalog_values | to_json }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: awc_catalog_installed
+
+    - name: Resolve the console using the configured internal DNS resolver
+      ansible.builtin.command:
+        argv:
+          - dig
+          - "@{{ awc_catalog_internal_dns_resolver }}"
+          - +short
+          - +time=5
+          - +tries=1
+          - "console.{{ awc_catalog_cluster_domain }}"
+          - A
+      register: awc_catalog_console_dns
+      until: awc_catalog_console_dns.rc == 0 and (awc_catalog_console_dns.stdout_lines | select('match', '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$') | list | length > 0)
+      retries: "{{ awc_catalog_console_retries | int }}"
+      delay: "{{ awc_catalog_console_delay | int }}"
+      changed_when: false
+      when: awc_catalog_internal_dns_resolver | length > 0
+
+    - name: Wait for the HTTPS console using the internal DNS result
+      ansible.builtin.command:
+        argv: "{{ ['curl', '--disable', '--silent', '--show-error', '--noproxy', '*', '--max-time', '10', '--output', '/dev/null', '--write-out', '%{http_code}', '--resolve', 'console.' ~ awc_catalog_cluster_domain ~ ':' ~ (awc_catalog_console_port | string) ~ ':' ~ (awc_catalog_console_dns.stdout_lines | select('match', '^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$') | first)] + (['--cacert', awc_catalog_console_ca_file] if awc_catalog_console_ca_file | length > 0 else []) + ['https://console.' ~ awc_catalog_cluster_domain ~ ':' ~ (awc_catalog_console_port | string)] }}"
+      register: awc_catalog_console
+      until: awc_catalog_console.rc == 0 and awc_catalog_console.stdout in ['200', '301', '302', '401', '403']
+      retries: "{{ awc_catalog_console_retries | int }}"
+      delay: "{{ awc_catalog_console_delay | int }}"
+      changed_when: false
+      when: awc_catalog_internal_dns_resolver | length > 0
+
+    - name: Wait for the HTTPS console using controller DNS
+      ansible.builtin.uri:
+        url: "https://console.{{ awc_catalog_cluster_domain }}:{{ awc_catalog_console_port | int }}"
+        ca_path: "{{ awc_catalog_console_ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        status_code: [200, 301, 302, 401, 403]
+        timeout: 10
+      register: awc_catalog_console_system_dns
+      until: awc_catalog_console_system_dns.status | default(-1) in [200, 301, 302, 401, 403]
+      retries: "{{ awc_catalog_console_retries | int }}"
+      delay: "{{ awc_catalog_console_delay | int }}"
+      changed_when: false
+      when: awc_catalog_internal_dns_resolver | length == 0
+
+    - name: Apply marketplace configuration to the console
+      kubernetes.core.k8s:
+        kubeconfig: "{{ awc_catalog_kubeconfig }}"
+        state: patched
+        definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: awc-console
+            namespace: "{{ awc_catalog_namespace }}"
+          spec:
+            template:
+              metadata:
+                annotations:
+                  automation.cldr.example/marketplace-config: "{{ (awc_catalog_marketplace_registry ~ ':' ~ ('60' if awc_catalog_mode == 'nightly' else '300')) | hash('sha256') }}"
+      when: awc_catalog_marketplace_enabled | bool
+
+    - name: Report AWC console
+      ansible.builtin.debug:
+        msg: "AWC project application {{ awc_catalog_installed.application.id }} is available at https://console.{{ awc_catalog_cluster_domain }}:{{ awc_catalog_console_port | int }}."

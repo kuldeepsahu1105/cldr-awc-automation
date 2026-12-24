@@ -1,0 +1,70 @@
+---
+- name: Configure shared NFS storage
+  hosts: nfs_grp
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Validate the export configuration
+      ansible.builtin.assert:
+        that:
+          - shared_nfs_clients is defined
+          - shared_nfs_clients is sequence
+          - shared_nfs_clients is not string
+          - shared_nfs_clients | length > 0
+          - shared_nfs_bind_address | default('127.0.0.1') | shared_ipv4
+          - shared_nfs_path | default('/srv/nfs_share') is match('^/[A-Za-z0-9_./-]+\\Z')
+          - shared_nfs_path | default('/srv/nfs_share') != '/'
+          - "'..' not in (shared_nfs_path | default('/srv/nfs_share')).split('/')"
+          - shared_nfs_subdirectories | default(['wb1']) is sequence
+          - shared_nfs_subdirectories | default(['wb1']) is not string
+          - shared_nfs_subdirectories | default(['wb1']) | select('match', '^[A-Za-z0-9_-]+\\Z') | list | length == shared_nfs_subdirectories | default(['wb1']) | length
+          - shared_nfs_clients | map('shared_ipv4_network') | select('equalto', false) | list | length == 0
+          - ansible_os_family in ['Debian', 'RedHat']
+        fail_msg: Supply explicit IPv4 clients, a safe export path and a valid bind address.
+      tags: [validate]
+
+    - name: Configure the NFS listener
+      community.general.ini_file:
+        path: /etc/nfs.conf
+        section: nfsd
+        option: host
+        value: "{{ shared_nfs_bind_address | default('127.0.0.1') }}"
+        mode: "0644"
+      notify: Restart NFS server
+
+    - name: Install NFS server
+      ansible.builtin.package:
+        name: "{{ 'nfs-kernel-server' if ansible_os_family == 'Debian' else 'nfs-utils' }}"
+        state: present
+
+    - name: Create the export directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ shared_nfs_owner | default('8536') }}"
+        group: "{{ shared_nfs_group | default('8536') }}"
+        mode: "2770"
+      loop: "{{ [shared_nfs_path | default('/srv/nfs_share')] + (shared_nfs_subdirectories | default(['wb1']) | map('regex_replace', '^', (shared_nfs_path | default('/srv/nfs_share')) ~ '/') | list) }}"
+
+    - name: Configure the NFS export
+      ansible.builtin.copy:
+        dest: /etc/exports.d/shared-services.exports
+        mode: "0644"
+        content: "{{ shared_nfs_path | default('/srv/nfs_share') }} {{ shared_nfs_clients | map('regex_replace', '$', '(rw,sync,no_subtree_check)') | join(' ') }}\n"
+      notify: Refresh NFS exports
+
+    - name: Enable the NFS server
+      ansible.builtin.service:
+        name: "{{ 'nfs-kernel-server' if ansible_os_family == 'Debian' else 'nfs-server' }}"
+        state: started
+        enabled: true
+
+  handlers:
+    - name: Restart NFS server
+      ansible.builtin.service:
+        name: "{{ 'nfs-kernel-server' if ansible_os_family == 'Debian' else 'nfs-server' }}"
+        state: restarted
+
+    - name: Refresh NFS exports
+      ansible.builtin.command: exportfs -ra
+      changed_when: true

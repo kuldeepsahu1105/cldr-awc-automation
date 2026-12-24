@@ -11,6 +11,15 @@ Usage:
   ./ccf projects              List existing CCF projects
   ./ccf context               Resolve CCF domain and organization
   ./ccf access-profile        Create or reconcile the SSH access profile
+  ./ccf standalone-profile    Create or reuse a standalone VM profile
+  ./ccf catalog               Create or update a CCF catalog
+  ./ccf catalogs              List CCF catalogs
+  ./ccf repository            Import or reuse an application repository
+  ./ccf repositories          List available application repositories
+  ./ccf catalog-app           Create or update a catalog application
+  ./ccf catalog-apps          List applications in a catalog
+  ./ccf project-app           Install or reuse a project application
+  ./ccf project-apps          List project applications
   ./ccf robot                 Create or reuse the robot account
   ./ccf ensure-project        Create or reuse the project (not a cluster)
 
@@ -20,14 +29,36 @@ EOF
 }
 
 run_operation() {
-  bash "$root/bin/cluster" "$1" "$env_file"
+  [[ -f "$env_file" ]] || { echo "Configuration file not found: $env_file" >&2; return 1; }
+  local playbook config_path
+  local -a operation_args=()
+  config_path="$(cd "$(dirname "$env_file")" && pwd)/$(basename "$env_file")"
+  case "$1" in
+    projects) playbook=ccf-project.yml; operation_args=(-e ccf_project_action=list) ;;
+    context) playbook=ccf-context.yml ;;
+    access-profile) playbook=ccf-access-profile.yml ;;
+    standalone-profile) playbook=ccf-standalone-profile.yml ;;
+    catalog) playbook=ccf-catalog.yml ;;
+    catalogs) playbook=ccf-catalog.yml; operation_args=(-e ccf_catalog_action=list) ;;
+    repository) playbook=ccf-repository.yml ;;
+    repositories) playbook=ccf-repository.yml; operation_args=(-e ccf_repository_action=list) ;;
+    catalog-app) playbook=ccf-catalog-app.yml ;;
+    catalog-apps) playbook=ccf-catalog-app.yml; operation_args=(-e ccf_catalog_app_action=list) ;;
+    project-app) playbook=ccf-project-app.yml ;;
+    project-apps) playbook=ccf-project-app.yml; operation_args=(-e ccf_project_app_action=list) ;;
+    robot) playbook=ccf-robot-user.yml ;;
+    ensure-project) playbook=ccf-project.yml ;;
+    *) echo "Unknown CCF operation: $1" >&2; return 2 ;;
+  esac
+  CCF_AUTOMATION_ENV_FILE="$config_path" ANSIBLE_CONFIG="$root/ansible.cfg" \
+    ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/$playbook" "${operation_args[@]}"
 }
 
 menu() {
   [[ -t 0 ]] || { echo "The interactive CCF menu needs a terminal. Use ./ccf --help for non-interactive commands." >&2; return 1; }
   local choice action
   while true; do
-    printf '\nCCF operations\n  1. List existing projects\n  2. Resolve domain and organization\n  3. Create or reconcile SSH access profile\n  4. Create or reuse robot account\n  5. Create or reuse project (not cluster)\n  0. Exit\n' >&2
+    printf '\nCCF operations\n  1. List existing projects\n  2. Resolve domain and organization\n  3. Create or reconcile SSH access profile\n  4. Create or reuse robot account\n  5. Create or reuse project (not cluster)\n  6. Create or reuse standalone VM profile\n  7. Create or update a catalog\n  8. List catalogs\n  9. Import or reuse an application repository\n  10. List application repositories\n  11. Create or update a catalog application\n  12. List catalog applications\n  13. Install or reuse a project application\n  14. List project applications\n  0. Exit\n' >&2
     read -r -p "Choose an option: " choice || return 1
     case "$choice" in
       0) return 0 ;;
@@ -36,6 +67,15 @@ menu() {
       3) action=access-profile ;;
       4) action=robot ;;
       5) action=ensure-project ;;
+      6) action=standalone-profile ;;
+      7) action=catalog ;;
+      8) action=catalogs ;;
+      9) action=repository ;;
+      10) action=repositories ;;
+      11) action=catalog-app ;;
+      12) action=catalog-apps ;;
+      13) action=project-app ;;
+      14) action=project-apps ;;
       *) echo "Choose a listed option or 0." >&2; continue ;;
     esac
     if ! run_operation "$action"; then
@@ -49,7 +89,7 @@ case "${1:-}" in
   -h|--help|help)
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
     usage ;;
-  projects|context|access-profile|robot|ensure-project)
+  projects|context|access-profile|standalone-profile|catalog|catalogs|repository|repositories|catalog-app|catalog-apps|project-app|project-apps|robot|ensure-project)
     [[ $# -eq 1 ]] || { usage >&2; exit 2; }
     run_operation "$1" ;;
   *) usage >&2; exit 2 ;;

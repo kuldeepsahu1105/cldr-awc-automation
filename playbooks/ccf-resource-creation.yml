@@ -1,0 +1,108 @@
+---
+- name: Validate selected CCF resource operations
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require at least one selected resource
+      ansible.builtin.assert:
+        that:
+          - >-
+            ccf_resources_manage_cloud | default(false) | bool or
+            ccf_resources_manage_robot | default(false) | bool or
+            ccf_resources_manage_access | default(false) | bool or
+            ccf_resources_manage_standalone | default(false) | bool or
+            ccf_resources_manage_dns | default(false) | bool or
+            ccf_resources_manage_certificate | default(false) | bool
+        fail_msg: Select at least one CCF resource operation.
+
+    - name: Require robot authentication for the post-creation stage
+      ansible.builtin.assert:
+        that:
+          - awc_use_robot_for_ccf | default(true) | bool
+          - awc_ccf_robot_credentials is not defined
+        fail_msg: Enable robot authentication and do not preselect robot credentials when managing a robot in this workflow.
+      when: ccf_resources_manage_robot | default(false) | bool
+
+- name: Manage cloud credentials before robot creation
+  ansible.builtin.import_playbook: ccf-cloud-credential.yml
+  vars:
+    awc_use_robot_for_ccf: false
+  when:
+    - ccf_resources_manage_cloud | default(false) | bool
+    - ccf_resources_manage_robot | default(false) | bool
+
+- name: Manage cloud credentials with configured authentication
+  ansible.builtin.import_playbook: ccf-cloud-credential.yml
+  when:
+    - ccf_resources_manage_cloud | default(false) | bool
+    - not (ccf_resources_manage_robot | default(false) | bool)
+
+- name: Manage robot credentials with domain-admin authentication
+  ansible.builtin.import_playbook: ccf-robot-user.yml
+  vars:
+    awc_use_robot_for_ccf: false
+  when: ccf_resources_manage_robot | default(false) | bool
+
+- name: Select the verified robot for subsequent resources
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read the saved robot credential pair
+      cldr.automation.ccf_robot_store:
+        operation: inspect
+        directory: "{{ ccf_settings.robot_dir }}"
+        name: "{{ ccf_robot_name }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        api_url: "{{ ccf_settings.api_url }}"
+        domain_id: "{{ ccf_domain_id | int }}"
+      register: ccf_resources_robot_store
+      no_log: true
+      when: ccf_resources_manage_robot | default(false) | bool
+
+    - name: Require saved credentials for the selected CCF identity
+      ansible.builtin.assert:
+        that:
+          - ccf_resources_robot_store.exists
+          - not ccf_resources_robot_store.pending
+          - ccf_resources_robot_store.target_verified | default(false) | bool
+          - ccf_resources_robot_store.credentials.domain_id | int == ccf_domain_id | int
+          - ccf_resources_robot_store.credentials.organization_id | int == ccf_organization_id | int
+          - ccf_resources_robot_store.credentials.name == ccf_robot_name
+          - ccf_resources_robot_store.credentials.accessKey | length > 0
+          - ccf_resources_robot_store.credentials.secretKey | length > 0
+        fail_msg: Saved robot credentials do not match the selected CCF identity.
+      no_log: true
+      when: ccf_resources_manage_robot | default(false) | bool
+
+    - name: Select saved robot credentials for subsequent CCF calls
+      ansible.builtin.set_fact:
+        awc_ccf_robot_credentials:
+          access_key: "{{ ccf_resources_robot_store.credentials.accessKey }}"
+          secret_key: "{{ ccf_resources_robot_store.credentials.secretKey }}"
+      no_log: true
+      when: ccf_resources_manage_robot | default(false) | bool
+
+    - name: Require the saved robot credential selection
+      ansible.builtin.assert:
+        that:
+          - awc_ccf_robot_credentials.access_key == ccf_resources_robot_store.credentials.accessKey
+          - awc_ccf_robot_credentials.secret_key == ccf_resources_robot_store.credentials.secretKey
+        fail_msg: A higher-precedence robot credential selection conflicts with the saved account.
+      no_log: true
+      when: ccf_resources_manage_robot | default(false) | bool
+
+- name: Manage the access profile
+  ansible.builtin.import_playbook: ccf-access-profile.yml
+  when: ccf_resources_manage_access | default(false) | bool
+
+- name: Manage the standalone profile
+  ansible.builtin.import_playbook: ccf-standalone-profile.yml
+  when: ccf_resources_manage_standalone | default(false) | bool
+
+- name: Manage the DNS credential
+  ansible.builtin.import_playbook: ccf-dns-credential.yml
+  when: ccf_resources_manage_dns | default(false) | bool
+
+- name: Manage the certificate profile
+  ansible.builtin.import_playbook: ccf-certificate-profile.yml
+  when: ccf_resources_manage_certificate | default(false) | bool

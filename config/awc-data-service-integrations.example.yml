@@ -1,0 +1,112 @@
+---
+# Copy to an owner-only file and encrypt the credential values with Ansible Vault.
+# Run the integration workflows independently:
+#   ansible-playbook -i inventory/hosts.yml playbooks/connect-awc-vault.yml -e @private.yml
+#   ansible-playbook -i inventory/hosts.yml playbooks/register-awc-storage-service.yml -e @private.yml
+#   ansible-playbook -i inventory/hosts.yml playbooks/reconcile-awc-deployment-roles.yml -e @private.yml
+# By default `./awc deploy --vars private.yml` verifies an existing Vault canary.
+# To connect Vault as part of deployment, explicitly opt in below; the playbook
+# validates the release, IdP, role policy, storage inputs and deployment first.
+awc_api_url: https://console.example.com
+awc_token: "{{ vault_awc_token }}"
+# Prefer an existing token or client credentials; admin SSO creates a new access key.
+# awc_client_id: "{{ vault_awc_client_id }}"
+# awc_client_secret: "{{ vault_awc_client_secret }}"
+# awc_admin_username: "{{ vault_awc_admin_username }}"
+# awc_admin_password: "{{ vault_awc_admin_password }}"
+# awc_ca_path: /path/to/awc-ca.pem
+
+# Existing AWC cluster and release to inspect; no CCF project is created.
+awc_workload_identity_kubeconfig_path: /secure/path/awc-kubeconfig
+awc_workload_identity_release_name: anywhere-cloud
+awc_workload_identity_namespace: awc-core
+# Read-only verification uses the already-owned reference canary and an exact IdP search.
+awc_vault_test_secret_prefix: team
+awc_identity_probe_member: admins
+awc_identity_probe_type: group
+
+# Configure an already running, healthy Vault separately before data-service
+# deployment. By default the journal is scoped to the Console under
+# ~/.cldr-awc-automation/vault; an overridden directory must already exist.
+# Initial connection can replace an existing backend: inspect AWC first and explicitly
+# set awc_vault_initial_connect to true only for the intended first connection.
+# Do not delete the journal to retry an uncertain request.
+# awc_vault_journal_path: /secure/awc/vault-connection.json
+# awc_vault_manage: false
+# awc_vault_initial_connect: false
+# awc_vault_backend:
+#   address: https://vault.example.com:8200
+#   admin_token: "{{ vault_vault_admin_token }}"
+#   ca_pem: "{{ vault_vault_ca_pem }}"
+#   namespace: ""
+#   jwt_role_token_ttl: 5m
+#   quota_max_payload_bytes: 65536
+#   quota_per_owner_limit: 1000
+#
+# For the standalone playbook only, after inspecting AWC and confirming no
+# request is still in flight, choose ONE explicit recovery operation:
+# awc_vault_recovery: confirm_existing # requires an owned canary; no backend PUT
+# awc_vault_recovery: retry_secret # matching uncertain canary journal only
+# Keep awc_vault_initial_connect false during recovery. Neither canary
+# visibility nor the journal proves the identity of the remote backend.
+
+# This AWC platform storage registration can be reused across cloud providers
+# and on-prem workloads; do not bind it to a workload infrastructure provider.
+awc_storage_service:
+  name: team-storage
+  endpoint: https://s3.example.com
+  region: us-east-1
+  access_key: "{{ vault_storage_access_key }}"
+  secret_key: "{{ vault_storage_secret_key }}"
+awc_storage_poll_interval: 10
+awc_storage_poll_timeout: 600
+
+# Deployment monitoring defaults, in seconds.
+awc_deployment_poll_interval: 30
+awc_deployment_poll_timeout: 7200
+
+# For v1, put the selected blueprint version, infrastructure and node-group
+# names in AWC_DEPLOYMENT_FILE. Worker flavor, count and disk size can be
+# explicit, or opt in individually to live-catalog sizing on a new cluster:
+#
+# awc_sizing_blueprint_id: 123 # blueprint ID containing the selected version
+#
+# In cluster_config.worker_node_groups, use for example:
+#   {"name": "workers", "count": "auto", "disk_size": "auto",
+#    "flavor": "auto:family1,family2"}
+# Replace the family names with ordered families available to the selected
+# cloud_credential_id. Bare "auto" is not a flavor choice. Resolved groups
+# are displayed and the Console dry run validates the exact request before
+# integration writes. Creation fails if the resolved request later changes,
+# and repeats the Console dry run. Explicit values remain unchanged.
+#
+# Auto sizing currently excludes existing clusters, CSM and reused-engine
+# automatic counts. For a new UDF instance, an automatically counted worker
+# group receives at least four nodes when its placement is unambiguous;
+# explicit counts are not changed. It does not generate worker groups or
+# implement catalog fallbacks and full engine validation. Use explicit sizing
+# when these limitations apply. v0 requires explicit awc_app_* node groups.
+#
+# For context only, the E2E AWS CDE b.473 example uses a t3a.small bastion
+# (64 GiB), three m6i.2xlarge masters (64 GiB each), and c8i.4xlarge
+# management/compute workers (100/200 GiB). Its worker counts are resolved
+# from the selected blueprint tier. These are version-specific examples, not
+# portable defaults. E2E per-service JSON overrides are not implemented here.
+# Verify live requirements, quota and cost.
+
+awc_deployment_name: analytics
+awc_blueprint_key: cdf
+awc_application_role_policy:
+  admin:
+    users: [admin]
+    groups: [admins]
+    roles: [cdf-admin]
+  nonadmin:
+    users: []
+    groups: [cdp-users]
+    roles: [cdf-user]
+# The standalone role playbook is read-only unless enabled. The deployment
+# workflow applies its configured v1 policy after deployment; grants are additive.
+awc_apply_application_roles: false
+awc_role_wait_timeout: 300
+awc_role_poll_interval: 5

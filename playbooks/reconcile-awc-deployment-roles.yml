@@ -1,0 +1,38 @@
+---
+- name: Reconcile AWC deployment role memberships
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require deployment role inputs
+      ansible.builtin.assert:
+        that:
+          - awc_api_url | default('') is match('^https://[^/@?#\s]+/?$')
+          - awc_deployment_name | default('') | length > 0
+          - awc_blueprint_key | default('') | length > 0
+        fail_msg: Supply awc_api_url, awc_deployment_name and awc_blueprint_key.
+      no_log: true
+
+    - name: Inventory or reconcile deployment roles
+      cldr.automation.awc_deployment_roles:
+        api_url: "{{ awc_api_url }}"
+        token: "{{ awc_token | default(omit, true) }}"
+        client_id: "{{ awc_client_id | default(omit, true) }}"
+        client_secret: "{{ awc_client_secret | default(omit, true) }}"
+        admin_username: "{{ awc_admin_username | default(omit, true) }}"
+        admin_password: "{{ awc_admin_password | default(omit, true) }}"
+        access_key_description: "{{ awc_access_key_description | default('Ansible automation key') }}"
+        ca_path: "{{ awc_ca_path | default(omit, true) }}"
+        deployment_name: "{{ awc_deployment_name }}"
+        blueprint_key: "{{ awc_blueprint_key }}"
+        role_policy: "{{ awc_application_role_policy | default(omit) }}"
+        apply: "{{ awc_apply_application_roles | default(false) | bool }}"
+        wait_timeout: "{{ awc_role_wait_timeout | default(0) | int }}"
+        poll_interval: "{{ awc_role_poll_interval | default(5) | int }}"
+      register: awc_role_result
+
+    - name: Show role inventory
+      ansible.builtin.debug:
+        msg:
+          - "{{ awc_role_result.msg }}"
+          - "{{ awc_role_result.deployment_role_inventory }}"

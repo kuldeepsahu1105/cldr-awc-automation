@@ -1,0 +1,104 @@
+---
+# Target hosts belong to idp_grp and/or nfs_grp; one host may be in both.
+# Docker Engine must already be running on identity hosts. Install the
+# community.docker and community.general collections on the controller.
+# Protect passwords with Ansible Vault, not this file.
+# These playbooks do not configure firewall or routing policy. NFS auxiliary
+# RPC services may listen on all interfaces; restrict them where necessary.
+# Bootstrap passwords and LDAP domain are initialized in persistent data.
+# Changing these values does not rotate existing credentials or migrate data.
+# Run: ansible-playbook -i inventory/hosts.yml playbooks/shared-identity.yml -e @config/shared-services.yml
+# Run: ansible-playbook -i inventory/hosts.yml playbooks/shared-nfs.yml -e @config/shared-services.yml
+
+# To provision VMs first, configure CCF authentication, cloud credential and
+# SSH profiles in the environment file, then run:
+# ansible-playbook -i localhost, playbooks/deploy-shared-services.yml -e @config/shared-services.yml
+# For project and VM provisioning only, use playbooks/provision-shared-services.yml.
+# Use a dedicated project and serialize all project deployments: the CCF VM
+# commit operation affects the project, not just the VM being created. The
+# module checks for waiting VMs, but cannot eliminate concurrent-write races.
+# Docker and python3-requests are installed on identity VMs by default from
+# their configured package repositories. Override package/service names if
+# needed, or set shared_manage_docker: false when Docker is already installed.
+# SSH must be reachable using the selected key.
+# DNS, firewall and routing remain the operator's responsibility.
+# shared_project_name: team-shared
+# shared_project_dedicated: true
+# shared_project_deployments_serialized: true
+# shared_ssh_user: ubuntu
+# shared_ssh_private_key_file: /path/to/private-key
+# Inventory is saved under ~/.local/share/cldr-awc-automation/inventory by
+# default, scoped to the CCF origin, organization and project. An explicit
+# absolute path may be used; an existing path is reused only for the same
+# verified target. Legacy or unbound inventory files are never overwritten.
+# shared_inventory_path: /path/to/shared-services-inventory.yml
+# shared_vm_quota: {cpu: 8, ram_gib: 32, volume_gib: 100}
+# shared_security_groups:
+#   - {name: ssh-access, protocol: TCP, port_min: 22, port_max: 22, remote_ip_prefix: 10.0.0.0/24}
+# Existing and requested security-group ingress must not be open to the world
+# (0.0.0.0/0 or ::/0); restrict any existing open rules before provisioning.
+# shared_vms:
+#   - name: team-shared-identity
+#     flavor_name: medium
+#     expected_flavor_id: medium
+#     image: image-id
+#     image_binding_id: image-id
+#     expected_image_name: ubuntu
+#     volume_size: 100
+#     expected_volume_size: 100
+#     groups: [idp_grp, nfs_grp]
+#     count: 1
+#     enabled: true
+#     ssh_user: ubuntu
+#     vm_username: ubuntu
+#     cloud_init: "{{ vault_shared_vm_cloud_init }}"
+#     metadata: {purpose: identity-provider}
+#     allow_unverified_reuse: true
+# The public inventory cannot verify vm_username, cloud_init or metadata on
+# reuse. The explicit allow_unverified_reuse opt-in accepts that limitation;
+# otherwise an existing VM with those options is rejected.
+# Set shared_identity_bind_address, shared_ldap_bind_address and
+# shared_nfs_bind_address to appropriate VM interfaces for remote access.
+
+shared_ldap_enabled: true
+shared_keycloak_enabled: true
+shared_identity_cert_file: /path/to/certificate-chain.pem
+shared_identity_key_file: /path/to/private-key.pem
+# The certificate must cover both names. Trust its CA on the controller, or
+# set shared_identity_ca_path to the CA bundle on the controller.
+# HTTPS, LDAP and NFS listeners default to loopback. Set appropriate bind
+# addresses and network controls for remote access.
+# shared_identity_bind_address: 10.0.0.10
+# shared_nfs_bind_address: 10.0.0.11
+# To use approved mirrors, override each image with its full repository and tag:
+# shared_ldap_image: docker-dev.repository.cloudera.com/<approved-path>:<tag>
+# shared_ldap_ui_image: container.repository.cloudera.com/<approved-path>:<tag>
+# shared_keycloak_image: docker-private.infra.cloudera.com/<approved-path>:<tag>
+# shared_caddy_image: container.repository.cloudera.com/<approved-path>:<tag>
+shared_ldap_hostname: ldap.example.com
+shared_keycloak_hostname: keycloak.example.com
+shared_ldap_domain: example.com
+shared_ldap_base_dn: dc=example,dc=com
+# Defaults to loopback. Set to a private host IP when remote LDAP clients need it,
+# then restrict access with network firewall rules.
+# shared_ldap_bind_address: 10.0.0.10
+shared_ldap_admin_password: "{{ vault_shared_ldap_admin_password }}"
+shared_keycloak_admin_user: admin
+shared_keycloak_admin_password: "{{ vault_shared_keycloak_admin_password }}"
+shared_keycloak_realm: awc
+shared_awc_domain: awc.example.com
+shared_keycloak_ldap_enabled: true
+# When both services run on one host, federation defaults to the private
+# container-network address. On separate hosts set shared_ldap_connection_url
+# to a reachable LDAP URL and set shared_ldap_bind_address on the LDAP host.
+shared_ldap_organizational_units:
+  - {name: users, dn: "ou=users,dc=example,dc=com"}
+  - {name: groups, dn: "ou=groups,dc=example,dc=com"}
+shared_ldap_groups:
+  - name: admins
+    dn: "cn=admins,ou=groups,dc=example,dc=com"
+    members: ["cn=admin,dc=example,dc=com"]
+
+# Grant only networks that need NFS access.
+shared_nfs_clients: ["10.0.0.0/24"]
+# This changes the NFS server listener and can affect other existing exports.

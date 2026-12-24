@@ -1,0 +1,71 @@
+---
+- name: Manage CCF project applications
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Require a valid project application action
+      ansible.builtin.assert:
+        that:
+          - ccf_project_app_action | default('ensure') in ['ensure', 'list']
+        fail_msg: Project application action must be ensure or list.
+
+    - name: Reject check mode for project application changes
+      ansible.builtin.assert:
+        that: [not ansible_check_mode]
+        fail_msg: Check mode is not supported for project application changes.
+      when: ccf_project_app_action | default('ensure') == 'ensure'
+
+    - name: Load and validate awc.env
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Resolve CCF identity
+      ansible.builtin.import_tasks: tasks/ccf-resolve-identity.yml
+
+    - name: Validate project application settings
+      ansible.builtin.assert:
+        that:
+          - ccf_settings.project_id is match('^[1-9][0-9]*$')
+          - ccf_settings.project_id | int <= 2147483647
+          - ccf_project_app_action | default('ensure') == 'list' or ccf_settings.catalog_app_id is match('^[1-9][0-9]*$')
+          - ccf_project_app_action | default('ensure') == 'list' or ccf_settings.catalog_app_id | int <= 2147483647
+          - ccf_project_app_action | default('ensure') == 'list' or ccf_settings.app_auto_sync in ['', 'true', 'false']
+        fail_msg: Set a valid CCF_PROJECT_ID and, for installation, CCF_CATALOG_APP_ID and an optional true or false CCF_APP_AUTO_SYNC.
+
+    - name: Read optional Helm values file
+      ansible.builtin.slurp:
+        src: "{{ ccf_settings.app_values_file }}"
+      register: ccf_app_values
+      when:
+        - ccf_project_app_action | default('ensure') == 'ensure'
+        - ccf_settings.app_values_file | length > 0
+      no_log: true
+
+    - name: List or install CCF project applications
+      cldr.automation.ccf_project_app:
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        project_id: "{{ ccf_settings.project_id | int }}"
+        action: "{{ ccf_project_app_action | default('ensure') }}"
+        name: "{{ ccf_settings.app_name if ccf_project_app_action | default('ensure') == 'ensure' else omit }}"
+        namespace: "{{ ccf_settings.app_namespace if ccf_project_app_action | default('ensure') == 'ensure' else omit }}"
+        catalog_app_id: "{{ ccf_settings.catalog_app_id | int if ccf_project_app_action | default('ensure') == 'ensure' else omit }}"
+        auto_sync: "{{ ccf_settings.app_auto_sync | bool if ccf_project_app_action | default('ensure') == 'ensure' and ccf_settings.app_auto_sync | length > 0 else omit }}"
+        extra_values: "{{ ccf_app_values.content | b64decode if ccf_project_app_action | default('ensure') == 'ensure' and ccf_settings.app_values_file | length > 0 else omit }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_project_app_result
+
+    - name: Show CCF project applications
+      ansible.builtin.debug:
+        var: ccf_project_app_result.applications
+      when: ccf_project_app_action | default('ensure') == 'list'
+
+    - name: Report the CCF project application
+      ansible.builtin.debug:
+        msg: "CCF project application {{ ccf_project_app_result.application.name }} (ID {{ ccf_project_app_result.application.id }}) has status {{ ccf_project_app_result.application.status }}."
+      when: ccf_project_app_action | default('ensure') == 'ensure'

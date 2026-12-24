@@ -1,0 +1,44 @@
+---
+# Pass a private copy with: ansible-playbook playbooks/awc-install-helm.yml -e @private.yml
+# Store credentials in Ansible Vault or another protected secret source.
+awc_install_mode: public # public or nightly
+ccf_awc_kubeconfig_path: /path/to/kubeconfig
+ccf_awc_project_id: 123
+awc_taikun_api_host: https://ccf.example.com
+awc_taikun_account_name: example
+awc_taikun_robot_access_key: replace-me
+awc_taikun_robot_secret_key: replace-me
+# The selected host determines the default AWC image and chart paths.
+# An explicit chart URL or image registry override remains independent.
+awc_image_registry: container.repository.cloudera.com
+# awc_oci_repo_url: oci://container.repository.cloudera.com/awc/cloudera-helm/awc-core/anywhere-cloud
+awc_oci_repo_username: replace-me
+awc_oci_repo_password: replace-me
+# awc_helm_tag: 1.2.3 # public only; otherwise the latest registry tag is selected
+# awc_gbn: 123456 # nightly only; without this the cloudera.infra.builddb lookup is required
+# Nightly chart registry login is optional and separate from the image registry:
+# awc_chart_registry_username: replace-me
+# awc_chart_registry_password: replace-me
+# Other supported image hosts: docker-dev.repository.cloudera.com,
+# docker-private.infra.cloudera.com (requires Cloudera VPN access).
+awc_dns_base_domain: example.com
+awc_dns_cluster_domain: cluster.example.com
+# awc_dns_resolver: 10.0.0.53 # optional; defaults to the controller's resolver
+# Docker-private requires Cloudera VPN access; its resolver-based VPC commonly
+# has no NAT or internet gateway. This playbook does not configure the network.
+# API and registry lookups use the controller's configured system DNS.
+awc_pdns_server_url: https://dns.example.com
+awc_pdns_api_key: replace-me
+# Instead of PowerDNS, set awc_route53_access_key, awc_route53_secret_key and awc_route53_region.
+awc_ldap_username: admin
+awc_ldap_password: replace-me
+awc_marketplace_enabled: true
+awc_marketplace_registry: container.repository.cloudera.com/awc/cloudera/marketplace
+# The Helm workflow enables workloadDelegation, childNamespaceDelegation and
+# knoxTrustedIssuer so AWC can authenticate workloads in deployed clusters.
+# Development marketplace: docker-dev.repository.cloudera.com/cloudera/awc/marketplace/v2/int/
+# Internal marketplace: docker-private.infra.cloudera.com/cloudera/awc-marketplace/v2/dev
+# awc_ccf_ca_file: /path/to/ccf-ca.pem
+# awc_registry_ca_file: /path/to/registry-ca.pem
+# awc_release_ca_file: /path/to/release-ca.pem
+# awc_console_ca_file: /path/to/console-ca.pem

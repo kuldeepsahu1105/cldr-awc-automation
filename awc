@@ -1,10 +1,147 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -eq 0 || ( $# -eq 1 && ( $1 == --help || $1 == -h || $1 == help ) ) ]]; then
-  echo "AWC operations are not implemented yet. Use ./ccf for CCF operations."
-  exit 0
-fi
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+env_file="${AWC_ENV_FILE:-"$root/config/awc.env"}"
 
-echo "AWC operations are not implemented yet. Use ./ccf for CCF operations." >&2
-exit 2
+usage() {
+  cat <<'EOF'
+Usage:
+  ./awc provision --method METHOD --vars FILE      METHOD is catalog or helm
+  ./awc install --vars FILE                    Install or upgrade AWC with Helm
+  ./awc helm install --vars FILE               Install or upgrade AWC with Helm
+  ./awc deploy [--vars FILE ...]               Create or reuse an AWC marketplace data service
+  ./awc list                                   List data-service deployments
+  ./awc services                               List data-service deployments
+  ./awc storage --vars FILE                    Register or resume the configured AWC storage service
+  ./awc roles --vars FILE                      Inventory or apply deployment role memberships
+
+Configure AWC_API_URL and either AWC_TOKEN, AWC_CLIENT_ID/AWC_CLIENT_SECRET, or
+AWC_ADMIN_USERNAME/AWC_ADMIN_PASSWORD in config/awc.env. Set AWC_API_VERSION to
+select the AWC API generation. Set AWC_ENV_FILE to select another file.
+Deployment variable files can contain storage credentials and must be owner-only (mode 0600).
+Helm install is independent of awc.env; pass a protected variable file with --vars.
+Select the public or nightly chart with awc_install_mode in that file.
+Admin SSO creates and privately reuses an access key per Console and admin.
+See docs/awc-credential-storage.md for recovery and rotation.
+OAuth artifacts: python3 scripts/awc_service_oauth.py --help
+EOF
+}
+
+case "${1:-}" in
+  ''|-h|--help|help)
+    [[ $# -le 1 ]] || { usage >&2; exit 2; }
+    usage ;;
+  helm|install)
+    if [[ "$1" == helm ]]; then
+      shift
+      [[ "${1:-}" == install ]] || { usage >&2; exit 2; }
+    fi
+    shift
+    ansible_args=()
+    vars_count=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --vars)
+          [[ $# -ge 2 && -f "$2" ]] || { echo "--vars requires an existing variable file." >&2; exit 2; }
+          python3 -c 'import os, stat, sys; p = os.lstat(sys.argv[1]); ok = stat.S_ISREG(p.st_mode) and not (p.st_mode & 0o077); sys.exit(0 if ok else "variable file must be a regular owner-only file (mode 0600); no symlinks")' "$2" || exit 2
+          ansible_args+=(-e "@$2")
+          vars_count=$((vars_count + 1))
+          shift 2
+          ;;
+        *)
+          usage >&2
+          exit 2
+          ;;
+      esac
+    done
+    [[ $vars_count -gt 0 ]] || { echo "Helm install requires --vars FILE." >&2; exit 2; }
+    ANSIBLE_CONFIG="$root/ansible.cfg" \
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-install-helm.yml" "${ansible_args[@]}"
+    ;;
+  provision)
+    shift
+    method=""
+    vars_file=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --method)
+          [[ $# -ge 2 && -z "$method" ]] || { echo "--method requires one method." >&2; exit 2; }
+          method="$2"
+          shift 2
+          ;;
+        --vars)
+          [[ $# -ge 2 && -z "$vars_file" && -f "$2" ]] || { echo "--vars requires one existing private variable file." >&2; exit 2; }
+          vars_file="$2"
+          shift 2
+          ;;
+        *)
+          usage >&2
+          exit 2
+          ;;
+      esac
+    done
+    [[ "$method" == catalog || "$method" == helm ]] || { echo "--method must be catalog or helm." >&2; exit 2; }
+    [[ -n "$vars_file" ]] || { echo "Provision requires --vars FILE." >&2; exit 2; }
+    python3 -c 'import os, stat, sys; p = os.lstat(sys.argv[1]); ok = stat.S_ISREG(p.st_mode) and not (p.st_mode & 0o077); sys.exit(0 if ok else "variable file must be a regular owner-only file (mode 0600); no symlinks")' "$vars_file" || exit 2
+    ANSIBLE_CONFIG="$root/ansible.cfg" \
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-provision.yml" \
+        -e "@$vars_file" -e "awc_deployment_method=$method"
+    ;;
+  deploy|list|services)
+    operation="$1"
+    shift
+    ansible_args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --vars)
+          [[ $# -ge 2 && -f "$2" ]] || { echo "--vars requires an existing variable file." >&2; exit 2; }
+          python3 -c 'import os, stat, sys; p = os.lstat(sys.argv[1]); ok = stat.S_ISREG(p.st_mode) and not (p.st_mode & 0o077); sys.exit(0 if ok else "deployment variable file must be a regular owner-only file (mode 0600); no symlinks")' "$2" || exit 2
+          ansible_args+=(-e "@$2")
+          shift 2
+          ;;
+        *)
+          usage >&2
+          exit 2
+          ;;
+      esac
+    done
+    if [[ "$operation" != deploy && ${#ansible_args[@]} -gt 0 ]]; then
+      echo "The list action does not accept variable files." >&2
+      exit 2
+    fi
+    [[ -f "$env_file" ]] || { echo "Configuration file not found: $env_file" >&2; exit 1; }
+    config_path="$(cd "$(dirname "$env_file")" && pwd)/$(basename "$env_file")"
+    operation_args=()
+    if [[ "$operation" != deploy ]]; then
+      operation_args=(-e awc_deployment_action=list)
+    fi
+    AWC_ENV_FILE="$config_path" ANSIBLE_CONFIG="$root/ansible.cfg" \
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-data-service.yml" "${operation_args[@]}" "${ansible_args[@]}"
+    ;;
+  storage|roles)
+    operation="$1"
+    shift
+    vars_file=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --vars)
+          [[ $# -ge 2 && -z "$vars_file" && -f "$2" ]] || { echo "--vars requires one existing private variable file." >&2; exit 2; }
+          vars_file="$2"
+          shift 2
+          ;;
+        *)
+          usage >&2
+          exit 2
+          ;;
+      esac
+    done
+    [[ -n "$vars_file" ]] || { echo "$operation requires --vars FILE." >&2; exit 2; }
+    python3 -c 'import os, stat, sys; p = os.lstat(sys.argv[1]); ok = stat.S_ISREG(p.st_mode) and not (p.st_mode & 0o077); sys.exit(0 if ok else "variable file must be a regular owner-only file (mode 0600); no symlinks")' "$vars_file" || exit 2
+    playbook="register-awc-storage-service.yml"
+    [[ "$operation" != roles ]] || playbook="reconcile-awc-deployment-roles.yml"
+    ANSIBLE_CONFIG="$root/ansible.cfg" \
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/$playbook" -e "@$vars_file"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

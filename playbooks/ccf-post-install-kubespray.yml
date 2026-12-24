@@ -1,0 +1,151 @@
+---
+- name: Ensure a CCF Kubernetes version is available
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Load CCF authentication settings
+      ansible.builtin.import_tasks: tasks/awc-load-env.yml
+      vars:
+        ccf_validation_workflow: common
+
+    - name: Resolve explicitly configured versions or reference defaults
+      ansible.builtin.set_fact:
+        ccf_kubespray_version: >-
+          {{ ccf_kubespray_version | default(lookup('env', 'CCF_KUBESPRAY_VERSION',
+             default=(file_result.stdout | from_json).CCF_KUBESPRAY_VERSION | default('v2.30.0'))) }}
+        ccf_kubespray_kubernetes_version: >-
+          {{ ccf_kubespray_kubernetes_version | default(lookup('env', 'CCF_KUBESPRAY_KUBERNETES_VERSION',
+             default=(file_result.stdout | from_json).CCF_KUBESPRAY_KUBERNETES_VERSION | default('v1.36.2'))) }}
+        ccf_kubespray_apply_approved: "{{ ccf_kubespray_apply_approved | default(false) }}"
+      no_log: true
+
+    - name: Validate version settings and mutation approval
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - ccf_kubespray_version is string
+          - ccf_kubespray_version is match('^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - ccf_kubespray_kubernetes_version is string
+          - ccf_kubespray_kubernetes_version is match('^v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$')
+          - ccf_kubespray_apply_approved is boolean
+        fail_msg: Supply valid Kubespray and Kubernetes versions and an explicit boolean approval.
+
+    - name: Authenticate with CCF
+      ansible.builtin.import_tasks: tasks/ccf-authenticate.yml
+
+    - name: Read available Kubernetes versions
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/kubespray/list"
+        method: GET
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else omit }}"
+        url_username: "{{ ccf_settings.access_key | default(omit, true) }}"
+        url_password: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        timeout: 20
+        status_code: 200
+      register: ccf_kubespray_inventory
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Require a complete Kubernetes version inventory
+      ansible.builtin.assert:
+        that:
+          - ccf_kubespray_inventory.status | default(-1) == 200
+          - ccf_kubespray_inventory.json | default({}) is mapping
+          - ccf_kubespray_inventory.json.data is defined
+          - ccf_kubespray_inventory.json.data is none or ccf_kubespray_inventory.json.data is sequence
+          - ccf_kubespray_inventory.json.data | default(none) is not string
+          - ccf_kubespray_inventory.json.data | default(none) is not mapping
+          - ccf_kubespray_inventory.json.totalCount | default(-1) is integer
+          - ccf_kubespray_inventory.json.totalCount == ccf_kubespray_inventory.json.data | default([], true) | length
+        fail_msg: "Cannot read a complete CCF Kubernetes version inventory (HTTP {{ ccf_kubespray_inventory.status | default(-1) }})."
+
+    - name: Validate Kubernetes version records
+      ansible.builtin.assert:
+        that:
+          - item is mapping
+          - item.id | default(0) is integer and item.id > 0 and item.id <= 2147483647
+          - item.kubernetesVersion is defined and (item.kubernetesVersion is none or item.kubernetesVersion is string)
+          - item.version is defined and (item.version is none or item.version is string)
+          - item.isDeprecated | default(none) is boolean
+        fail_msg: CCF returned an invalid Kubernetes version record.
+      loop: "{{ ccf_kubespray_inventory.json.data | default([], true) }}"
+      loop_control:
+        label: "{{ item.id | default('?') }}"
+
+    - name: Select existing Kubernetes version
+      ansible.builtin.set_fact:
+        ccf_kubespray_matches: "{{ ccf_kubespray_inventory.json.data | default([], true) | selectattr('kubernetesVersion', 'equalto', ccf_kubespray_kubernetes_version) | list }}"
+
+    - name: Reject deprecated-only versions or unapproved creation
+      ansible.builtin.assert:
+        that:
+          - ccf_kubespray_matches | length == 0 or ccf_kubespray_matches | selectattr('isDeprecated', 'sameas', false) | list | length > 0
+          - ccf_kubespray_matches | length > 0 or ccf_kubespray_apply_approved
+        fail_msg: Version is deprecated or absent; inspect CCF and approve creation explicitly when appropriate.
+
+    - name: Register the missing Kubernetes version
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/kubespray"
+        method: POST
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else omit }}"
+        url_username: "{{ ccf_settings.access_key | default(omit, true) }}"
+        url_password: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        timeout: 20
+        body_format: json
+        body:
+          version: "{{ ccf_kubespray_version }}"
+          kubernetesVersion: "{{ ccf_kubespray_kubernetes_version }}"
+        status_code: 200
+      register: ccf_kubespray_create
+      changed_when: true
+      failed_when: false
+      no_log: true
+      when: ccf_kubespray_matches | length == 0
+
+    - name: Require acknowledgement of Kubernetes version registration
+      ansible.builtin.assert:
+        that:
+          - ccf_kubespray_create.status | default(-1) == 200
+          - ccf_kubespray_create.json.isError | default(none) is sameas false
+        fail_msg: CCF version registration was not confirmed; inspect CCF before retrying because the write may have succeeded.
+      when: ccf_kubespray_matches | length == 0
+
+    - name: Verify the registered Kubernetes version
+      ansible.builtin.uri:
+        url: "{{ ccf_settings.api_url | regex_replace('/$', '') }}/api/v1/kubespray/list"
+        method: GET
+        headers: "{{ {'Authorization': 'Bearer ' ~ ccf_login.json.token} if ccf_settings.email | length > 0 else omit }}"
+        url_username: "{{ ccf_settings.access_key | default(omit, true) }}"
+        url_password: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        force_basic_auth: "{{ ccf_settings.access_key | length > 0 }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+        validate_certs: true
+        follow_redirects: none
+        timeout: 20
+        status_code: 200
+      register: ccf_kubespray_after
+      changed_when: false
+      failed_when: false
+      no_log: true
+      when: ccf_kubespray_matches | length == 0
+
+    - name: Require the registered version to be visible and active
+      ansible.builtin.assert:
+        that:
+          - ccf_kubespray_after.status | default(-1) == 200
+          - ccf_kubespray_after.json.data | default(none) is sequence
+          - ccf_kubespray_after.json.data | default(none) is not string
+          - ccf_kubespray_after.json.totalCount | default(-1) == ccf_kubespray_after.json.data | length
+          - ccf_kubespray_after.json.data | selectattr('kubernetesVersion', 'defined') | selectattr('kubernetesVersion', 'equalto', ccf_kubespray_kubernetes_version) | selectattr('isDeprecated', 'defined') | selectattr('isDeprecated', 'sameas', false) | list | length > 0
+        fail_msg: CCF accepted registration but it could not be verified; inspect CCF before retrying.
+      when: ccf_kubespray_matches | length == 0

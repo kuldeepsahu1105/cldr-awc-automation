@@ -1,0 +1,418 @@
+---
+- name: Install AWC with Helm
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    awc_install_mode: public
+    awc_namespace: awc-core
+    awc_release_name: anywhere-cloud
+    awc_helm_timeout: 20m
+    awc_ldap_username: admin
+    awc_marketplace_enabled: true
+    awc_release_api_url: https://release.eng.cloudera.com/api/images/image_urls
+  tasks:
+    - name: Validate installation inputs
+      ansible.builtin.assert:
+        that:
+          - not ansible_check_mode
+          - awc_install_mode in ['public', 'nightly']
+          - ccf_awc_kubeconfig_path | default('') | length > 0
+          - awc_taikun_api_host | default('') is match('^https://[^/@?#\s]+/?$')
+          - awc_taikun_account_name | default('') | length > 0
+          - awc_taikun_robot_access_key | default('') | length > 0
+          - awc_taikun_robot_secret_key | default('') | length > 0
+          - >-
+            (ccf_awc_project_id | default('') | string is match('^[1-9][0-9]*$'))
+            or (ccf_awc_project_id | default('') | string | length == 0
+                and ccf_awc_project_name | default('') | length > 0)
+          - awc_dns_base_domain | default('') | length > 0
+          - awc_dns_cluster_domain | default('') | length > 0
+          - awc_dns_resolver | default('') | length == 0 or awc_dns_resolver is match('^[a-zA-Z0-9.:-]+$')
+          - awc_ldap_username | length > 0
+          - awc_ldap_password | default('') | length > 0
+          - awc_oci_repo_username | default('') | length > 0
+          - awc_oci_repo_password | default('') | length > 0
+          - (awc_chart_registry_username | default('') | length > 0) == (awc_chart_registry_password | default('') | length > 0)
+          - >-
+            awc_install_mode != 'public'
+            or awc_oci_repo_url | default('') is match('^oci://[^/]+/.+')
+            or (awc_oci_repo_url | default('') | length == 0
+                and awc_image_registry | default('') in
+                ['docker-dev.repository.cloudera.com', 'container.repository.cloudera.com',
+                 'docker-private.infra.cloudera.com'])
+          - awc_install_mode != 'nightly' or awc_release_api_url is match('^https://')
+          - >-
+            (awc_pdns_server_url | default('') | length > 0 and awc_pdns_api_key | default('') | length > 0
+             and awc_route53_access_key | default('') | length == 0 and awc_route53_secret_key | default('') | length == 0)
+            or (awc_pdns_server_url | default('') | length == 0 and awc_pdns_api_key | default('') | length == 0
+                and awc_route53_access_key | default('') | length > 0 and awc_route53_secret_key | default('') | length > 0
+                and awc_route53_region | default('') | length > 0)
+          - not (awc_marketplace_enabled | bool) or awc_marketplace_registry | default('') | length > 0
+        fail_msg: Supply valid Helm installation inputs, one complete DNS provider, and an existing project ID or name. Check mode is not supported.
+      no_log: true
+
+    - name: Inspect kubeconfig
+      ansible.builtin.stat:
+        path: "{{ ccf_awc_kubeconfig_path }}"
+      register: awc_kubeconfig_stat
+
+    - name: Require readable kubeconfig
+      ansible.builtin.assert:
+        that:
+          - awc_kubeconfig_stat.stat.isreg | default(false)
+          - awc_kubeconfig_stat.stat.readable | default(false)
+        fail_msg: ccf_awc_kubeconfig_path must be a readable kubeconfig file.
+
+    - name: Find CCF project by name
+      cldr.automation.ccf_project:
+        api_url: "{{ awc_taikun_api_host }}"
+        action: list
+        access_key: "{{ awc_taikun_robot_access_key }}"
+        secret_key: "{{ awc_taikun_robot_secret_key }}"
+        ca_path: "{{ awc_ccf_ca_file | default(omit, true) }}"
+      register: awc_projects
+      when: ccf_awc_project_id | default('') | string | length == 0
+      no_log: true
+
+    - name: Select matching CCF project
+      ansible.builtin.set_fact:
+        awc_project_matches: "{{ awc_projects.projects | selectattr('name', 'equalto', ccf_awc_project_name) | list }}"
+      when: ccf_awc_project_id | default('') | string | length == 0
+      no_log: true
+
+    - name: Require exactly one matching project
+      ansible.builtin.assert:
+        that: [awc_project_matches | length == 1]
+        fail_msg: The CCF project name must match exactly one accessible project; specify its ID if ambiguous.
+      when: ccf_awc_project_id | default('') | string | length == 0
+
+    - name: Resolve CCF project ID
+      ansible.builtin.set_fact:
+        awc_project_id: "{{ ccf_awc_project_id if ccf_awc_project_id | default('') | string | length > 0 else awc_project_matches[0].id }}"
+
+    - name: Discover nightly build when not specified
+      ansible.builtin.set_fact:
+        awc_resolved_gbn: "{{ lookup('cloudera.infra.builddb', product='awc-core', tag='nightly_stable', describe=true).gbn }}"
+      when:
+        - awc_install_mode == 'nightly'
+        - awc_gbn | default('') | string | length == 0
+
+    - name: Resolve requested nightly build
+      ansible.builtin.set_fact:
+        awc_resolved_gbn: "{{ awc_gbn }}"
+      when:
+        - awc_install_mode == 'nightly'
+        - awc_gbn | default('') | string | length > 0
+
+    - name: Require valid nightly build number
+      ansible.builtin.assert:
+        that:
+          - awc_resolved_gbn | string is match('^[0-9]+$')
+        fail_msg: The nightly build lookup did not return a valid build number.
+      when: awc_install_mode == 'nightly'
+
+    - name: Look up nightly chart
+      ansible.builtin.uri:
+        url: "{{ awc_release_api_url }}?gbn={{ awc_resolved_gbn | urlencode }}&oci_type=charts"
+        return_content: true
+        validate_certs: true
+        ca_path: "{{ awc_release_ca_file | default(omit, true) }}"
+        follow_redirects: none
+        timeout: 30
+      register: awc_release_info
+      when: awc_install_mode == 'nightly'
+
+    - name: Require nightly chart metadata
+      ansible.builtin.assert:
+        that:
+          - awc_release_info.json['anywhere-cloud'].images.dev.helm_oci_url | default('') is match('^oci://[^/]+/.+:[^/:]+$')
+        fail_msg: The release API did not return a tagged OCI chart for anywhere-cloud.
+      when: awc_install_mode == 'nightly'
+
+    - name: Resolve chart reference
+      ansible.builtin.set_fact:
+        awc_chart_ref: "{{ awc_public_chart if awc_install_mode == 'public' else awc_release_info.json['anywhere-cloud'].images.dev.helm_oci_url.rsplit(':', 1)[0] }}"
+        awc_chart_version: "{{ awc_helm_tag | default('') if awc_install_mode == 'public' else awc_release_info.json['anywhere-cloud'].images.dev.helm_oci_url.rsplit(':', 1)[1] }}"
+      vars:
+        awc_public_chart: >-
+          {{ awc_oci_repo_url | default('', true) if awc_oci_repo_url | default('') | length > 0 else
+             ('oci://' ~ awc_image_registry ~ '/' ~
+              ('awc-int' if awc_image_registry == 'docker-dev.repository.cloudera.com' else 'awc') ~
+              '/cloudera-helm/awc-core/anywhere-cloud') }}
+
+    - name: Resolve chart registry and path
+      ansible.builtin.set_fact:
+        awc_chart_registry: "{{ awc_chart_ref | regex_replace('^oci://([^/]+)/.*$', '\\1') }}"
+        awc_chart_path: "{{ awc_chart_ref | regex_replace('^oci://[^/]+/(.+)$', '\\1') }}"
+
+    - name: Resolve image registry
+      ansible.builtin.set_fact:
+        awc_resolved_image_registry: "{{ awc_image_registry | default('docker-private.infra.cloudera.com' if awc_install_mode == 'nightly' else awc_chart_registry, true) }}"
+
+    - name: Resolve chart image prefix
+      ansible.builtin.set_fact:
+        awc_image_prefix: >-
+          {{ awc_resolved_image_registry ~
+             ('/awc-int' if awc_resolved_image_registry == 'docker-dev.repository.cloudera.com' else
+              '/awc' if awc_resolved_image_registry == 'container.repository.cloudera.com' else '') }}
+
+    - name: Discover public chart versions
+      ansible.builtin.uri:
+        url: "https://{{ awc_chart_registry }}/v2/{{ awc_chart_path }}/tags/list"
+        url_username: "{{ awc_chart_registry_username | default(awc_oci_repo_username, true) }}"
+        url_password: "{{ awc_chart_registry_password | default(awc_oci_repo_password, true) }}"
+        force_basic_auth: true
+        validate_certs: true
+        ca_path: "{{ awc_registry_ca_file | default(omit, true) }}"
+        follow_redirects: none
+        return_content: true
+        timeout: 30
+      register: awc_chart_tags
+      when: awc_install_mode == 'public' and awc_chart_version | length == 0
+      no_log: true
+
+    - name: Select latest public chart tag
+      ansible.builtin.set_fact:
+        awc_available_tags: "{{ awc_chart_tags.json.tags | default([]) | reject('match', '^sha256-') | list | sort }}"
+      when: awc_install_mode == 'public' and awc_chart_version | length == 0
+      no_log: true
+
+    - name: Require a chart version
+      ansible.builtin.assert:
+        that: [awc_available_tags | length > 0]
+        fail_msg: The registry returned no usable chart versions.
+      when: awc_install_mode == 'public' and awc_chart_version | length == 0
+
+    - name: Select public chart version
+      ansible.builtin.set_fact:
+        awc_chart_version: "{{ awc_available_tags | last }}"
+      when: awc_install_mode == 'public' and awc_chart_version | length == 0
+
+    - name: Prepare AWC namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ awc_namespace }}"
+
+    - name: Configure AWC credentials
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: awc-taikun-secrets
+            namespace: "{{ awc_namespace }}"
+          type: Opaque
+          data: "{{ awc_ccf_secret_data }}"
+      vars:
+        awc_ccf_secret_data: >-
+          {{ {'TAIKUN_ACCESS_KEY': awc_taikun_robot_access_key | b64encode,
+              'TAIKUN_SECRET_KEY': awc_taikun_robot_secret_key | b64encode,
+              'TAIKUN_ACCOUNT_NAME': awc_taikun_account_name | b64encode,
+              'TAIKUN_API_HOST': awc_taikun_api_host | b64encode,
+              'TAIKUN_PROJECT_ID': awc_project_id | string | b64encode}
+             | combine({'MARKETPLACE_REGISTRIES': awc_marketplace_registry | default('') | b64encode,
+                        'MARKETPLACE_SYNC_INTERVAL': '60' | b64encode} if awc_marketplace_enabled | bool else {}) }}
+      register: awc_ccf_secret
+      no_log: true
+
+    - name: Configure LDAP credentials
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: ldap-bootstrap-credentials
+            namespace: "{{ awc_namespace }}"
+          type: Opaque
+          data:
+            username: "{{ awc_ldap_username | b64encode }}"
+            password: "{{ awc_ldap_password | b64encode }}"
+      register: awc_ldap_secret
+      no_log: true
+
+    - name: Configure image registry credentials
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: awc-console-registry-creds
+            namespace: "{{ awc_namespace }}"
+          type: kubernetes.io/dockerconfigjson
+          data:
+            .dockerconfigjson: "{{ {'auths': awc_registry_auths} | to_json | b64encode }}"
+      vars:
+        awc_registry_auths: >-
+          {{ ({'docker-private.infra.cloudera.com': {'auth': ''}, 'docker-sandbox.infra.cloudera.com': {'auth': ''}}
+              if awc_install_mode == 'nightly' else {})
+             | combine({awc_resolved_image_registry: {'auth': (awc_oci_repo_username ~ ':' ~ awc_oci_repo_password) | b64encode}}) }}
+      no_log: true
+
+    - name: Configure Route53 credentials in release namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: external-dns-route53
+            namespace: "{{ awc_namespace }}"
+          type: Opaque
+          data:
+            aws-access-key-id: "{{ awc_route53_access_key | b64encode }}"
+            aws-secret-access-key: "{{ awc_route53_secret_key | b64encode }}"
+      when: awc_route53_access_key | default('') | length > 0
+      no_log: true
+
+    - name: Build external DNS chart values
+      ansible.builtin.set_fact:
+        awc_external_dns: "{{ awc_dns_route53 if awc_route53_access_key | default('') | length > 0 else awc_dns_pdns }}"
+      vars:
+        awc_dns_pdns:
+          enabled: true
+          server: "{{ awc_pdns_server_url | default('') }}"
+          apiKey: "{{ awc_pdns_api_key | default('') }}"
+        awc_dns_route53:
+          enabled: true
+          chartValues:
+            provider:
+              name: aws
+            env:
+              - name: AWS_ACCESS_KEY_ID
+                valueFrom:
+                  secretKeyRef: {name: external-dns-route53, key: aws-access-key-id}
+              - name: AWS_SECRET_ACCESS_KEY
+                valueFrom:
+                  secretKeyRef: {name: external-dns-route53, key: aws-secret-access-key}
+              - name: AWS_DEFAULT_REGION
+                value: "{{ awc_route53_region | default('') }}"
+            policy: sync
+            interval: 30s
+      no_log: true
+
+    - name: Install chart using isolated registry credentials
+      block:
+        - name: Create temporary Helm credentials directory
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: awc-helm-
+          register: awc_helm_tmp
+
+        - name: Install transient Helm credential helper
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/templates/awc-helm-credential-helper.py"
+            dest: "{{ awc_helm_tmp.path }}/docker-credential-awc"
+            mode: "0700"
+          when: awc_install_mode == 'public' or awc_chart_registry_username | default('') | length > 0
+
+        - name: Configure Helm credential helper
+          ansible.builtin.copy:
+            content: "{{ {'credHelpers': {awc_chart_registry: 'awc'}} | to_json }}"
+            dest: "{{ awc_helm_tmp.path }}/registry.json"
+            mode: "0600"
+          when: awc_install_mode == 'public' or awc_chart_registry_username | default('') | length > 0
+
+        - name: Install or upgrade AWC
+          kubernetes.core.helm:
+            kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+            name: "{{ awc_release_name }}"
+            chart_ref: "{{ awc_chart_ref }}"
+            chart_version: "{{ awc_chart_version }}"
+            release_namespace: "{{ awc_namespace }}"
+            wait: true
+            wait_timeout: "{{ awc_helm_timeout }}"
+            values: "{{ awc_common_values }}"
+          vars:
+            awc_common_values:
+              preInstallCheckSingleConsole: {enabled: false}
+              frontend: {nightlyMode: true}
+              features:
+                workloadDelegation: true
+                childNamespaceDelegation: true
+                knoxTrustedIssuer: true
+              imagePullSecrets: [{name: awc-console-registry-creds}]
+              global:
+                registryCredsSecret: awc-console-registry-creds
+                registries:
+                  default: "{{ awc_image_prefix }}"
+                  internal: "{{ awc_image_registry_internal | default(awc_image_prefix) }}"
+              externalDns: "{{ awc_external_dns }}"
+              dns:
+                baseDomain: "{{ awc_dns_base_domain }}"
+                clusterDomain: "{{ awc_dns_cluster_domain }}"
+          environment:
+            HELM_REGISTRY_CONFIG: "{{ awc_helm_tmp.path }}/registry.json"
+            SSL_CERT_FILE: "{{ awc_registry_ca_file | default(omit, true) }}"
+            PATH: "{{ awc_helm_tmp.path }}:{{ lookup('env', 'PATH') }}"
+            AWC_HELM_REGISTRY_HOST: "{{ awc_chart_registry }}"
+            AWC_HELM_REGISTRY_USERNAME: "{{ awc_chart_registry_username | default(awc_oci_repo_username, true) }}"
+            AWC_HELM_REGISTRY_PASSWORD: "{{ awc_chart_registry_password | default(awc_oci_repo_password, true) }}"
+          no_log: true
+      always:
+        - name: Remove temporary Helm credentials
+          ansible.builtin.file:
+            path: "{{ awc_helm_tmp.path }}"
+            state: absent
+          when: awc_helm_tmp.path is defined
+
+    - name: Restart console after credential changes
+      kubernetes.core.k8s:
+        kubeconfig: "{{ ccf_awc_kubeconfig_path }}"
+        state: patched
+        definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: awc-console
+            namespace: "{{ awc_namespace }}"
+          spec:
+            template:
+              metadata:
+                annotations:
+                  kubectl.kubernetes.io/restartedAt: "{{ now(utc=true, fmt='%Y-%m-%dT%H:%M:%SZ') }}"
+      when: awc_ccf_secret.changed or awc_ldap_secret.changed
+
+    - name: Wait for console DNS
+      ansible.builtin.assert:
+        that:
+          - awc_dns_answers | length > 0
+          - awc_dns_answers[0] not in ['NXDOMAIN', '', 'SERVFAIL']
+        fail_msg: Console DNS did not propagate.
+        quiet: true
+      vars:
+        awc_dns_answers: "{{ query('community.general.dig', 'console.' ~ awc_dns_cluster_domain, '@' ~ awc_dns_resolver) if awc_dns_resolver | default('') | length > 0 else query('community.general.dig', 'console.' ~ awc_dns_cluster_domain) }}"
+      register: awc_dns_result
+      until: awc_dns_result is success
+      retries: 60
+      delay: 10
+
+    - name: Wait for console HTTPS
+      ansible.builtin.uri:
+        url: "https://console.{{ awc_dns_cluster_domain }}"
+        validate_certs: true
+        ca_path: "{{ awc_console_ca_file | default(omit, true) }}"
+        status_code: [200, 301, 302, 401, 403]
+        follow_redirects: none
+        timeout: 10
+      register: awc_console_response
+      until: awc_console_response.status | default(-1) in [200, 301, 302, 401, 403]
+      retries: 60
+      delay: 10
+
+    - name: Report AWC installation
+      ansible.builtin.debug:
+        msg: "AWC {{ awc_release_name }} chart {{ awc_chart_version }} is available at https://console.{{ awc_dns_cluster_domain }}"

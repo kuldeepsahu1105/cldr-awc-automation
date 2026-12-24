@@ -1,0 +1,6 @@
+{
+  "name": "example-service",
+  "blueprint_version_id": 10,
+  "deploy_target": "existing_cluster",
+  "target_cluster_id": "cluster-001"
+}

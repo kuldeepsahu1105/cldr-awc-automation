@@ -1,0 +1,172 @@
+---
+- name: Reject conflicting SSH public-key inputs
+  ansible.builtin.assert:
+    that:
+      - not (ccf_settings.ssh_public_key | length > 0 and ccf_settings.ssh_public_key_file | length > 0)
+    fail_msg: Set at most one of CCF_SSH_PUBLIC_KEY and CCF_SSH_PUBLIC_KEY_FILE.
+
+- name: Generate or reuse the local SSH key
+  when:
+    - ccf_settings.ssh_public_key | length == 0
+    - ccf_settings.ssh_public_key_file | length == 0
+  block:
+    - name: Require an absolute SSH key directory
+      ansible.builtin.assert:
+        that:
+          - ccf_settings.ssh_key_dir is match('^/[^/].*')
+        fail_msg: CCF_SSH_KEY_DIR must be an absolute directory path.
+
+    - name: Inspect the SSH key directory
+      ansible.builtin.stat:
+        path: "{{ ccf_settings.ssh_key_dir }}"
+        follow: false
+      register: ccf_ssh_directory
+
+    - name: Read the controller user ID
+      ansible.builtin.command:
+        argv: [id, -u]
+      register: ccf_ssh_uid
+      changed_when: false
+
+    - name: Require a private SSH key directory
+      ansible.builtin.assert:
+        that:
+          - not ccf_ssh_directory.stat.exists or
+            (ccf_ssh_directory.stat.isdir | default(false) and
+             not ccf_ssh_directory.stat.islnk | default(false) and
+             ccf_ssh_directory.stat.mode == '0700' and
+             ccf_ssh_directory.stat.uid == ccf_ssh_uid.stdout | int)
+        fail_msg: CCF_SSH_KEY_DIR must be a non-symlink directory owned by the controller user with mode 0700.
+
+    - name: Create the private SSH key directory
+      ansible.builtin.file:
+        path: "{{ ccf_settings.ssh_key_dir }}"
+        state: directory
+        mode: "0700"
+      when: not ccf_ssh_directory.stat.exists
+
+    - name: Resolve the target-specific SSH key directory
+      ansible.builtin.set_fact:
+        ccf_ssh_target_directory: >-
+          {{ ccf_settings.ssh_key_dir ~ '/' ~
+             ([ccf_settings.api_url | lower | regex_replace('/$', ''), ccf_domain_id | int,
+               ccf_organization_id | int, ccf_settings.prefix, ccf_settings.project_name,
+               ccf_settings.access_profile, ccf_settings.standalone_profile] | to_json | hash('sha256')) }}
+
+    - name: Inspect the target-specific SSH key directory
+      ansible.builtin.stat:
+        path: "{{ ccf_ssh_target_directory }}"
+        follow: false
+      register: ccf_ssh_target_stat
+
+    - name: Require the target SSH key directory to be private
+      ansible.builtin.assert:
+        that:
+          - not ccf_ssh_target_stat.stat.exists or
+            (ccf_ssh_target_stat.stat.isdir | default(false) and
+             not ccf_ssh_target_stat.stat.islnk | default(false) and
+             ccf_ssh_target_stat.stat.mode == '0700' and
+             ccf_ssh_target_stat.stat.uid == ccf_ssh_uid.stdout | int)
+        fail_msg: The target SSH key directory must be owned by the controller user with mode 0700 and must not be a symlink.
+
+    - name: Create the target-specific SSH key directory
+      ansible.builtin.file:
+        path: "{{ ccf_ssh_target_directory }}"
+        state: directory
+        mode: "0700"
+      when: not ccf_ssh_target_stat.stat.exists
+
+    - name: Record the generated SSH private key path
+      ansible.builtin.set_fact:
+        ccf_ssh_private_key_path: "{{ ccf_ssh_target_directory }}/id_ed25519"
+
+    - name: Lock SSH key generation
+      ansible.builtin.command:
+        argv: [mkdir, "{{ ccf_ssh_target_directory }}/.keygen.lock"]
+      register: ccf_ssh_lock
+      changed_when: false
+      failed_when: ccf_ssh_lock.rc != 0
+
+    - name: Reconcile the local SSH key pair
+      block:
+        - name: Inspect SSH key files
+          ansible.builtin.stat:
+            path: "{{ ccf_ssh_private_key_path }}{{ item }}"
+            follow: false
+          loop: ["", ".pub"]
+          register: ccf_ssh_files
+          no_log: true
+
+        - name: Require a complete private SSH key pair
+          ansible.builtin.assert:
+            that:
+              - ccf_ssh_files.results[0].stat.exists == ccf_ssh_files.results[1].stat.exists
+              - not ccf_ssh_files.results[0].stat.exists or
+                (ccf_ssh_files.results[0].stat.isreg | default(false) and
+                 ccf_ssh_files.results[0].stat.mode == '0600' and
+                 ccf_ssh_files.results[0].stat.uid == ccf_ssh_uid.stdout | int and
+                 ccf_ssh_files.results[1].stat.isreg | default(false) and
+                 ccf_ssh_files.results[1].stat.uid == ccf_ssh_uid.stdout | int)
+            fail_msg: The local SSH key pair is incomplete or unsafe; inspect it before retrying.
+
+        - name: Create an SSH key pair
+          ansible.builtin.command:
+            argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, cldr-awc-automation, -f, "{{ ccf_ssh_private_key_path }}"]
+          when: not ccf_ssh_files.results[0].stat.exists
+          no_log: true
+
+        - name: Derive the public key from the private key
+          ansible.builtin.command:
+            argv: [ssh-keygen, -y, -P, "", -f, "{{ ccf_ssh_private_key_path }}"]
+          register: ccf_ssh_derived
+          changed_when: false
+          no_log: true
+
+        - name: Read the generated public key
+          ansible.builtin.set_fact:
+            ccf_ssh_key: "{{ lookup('ansible.builtin.file', ccf_ssh_private_key_path ~ '.pub') | trim }}"
+          no_log: true
+
+        - name: Require matching SSH key files
+          ansible.builtin.assert:
+            that:
+              - ccf_ssh_key.split()[:2] == ccf_ssh_derived.stdout.split()[:2]
+            fail_msg: The local SSH private and public keys do not match.
+
+      always:
+        - name: Release SSH key lock
+          ansible.builtin.command:
+            argv: [rmdir, "{{ ccf_ssh_target_directory }}/.keygen.lock"]
+          changed_when: false
+
+    - name: Report the local SSH private key location
+      ansible.builtin.debug:
+        msg: "Using SSH private key {{ ccf_ssh_private_key_path }}."
+
+- name: Check SSH public-key file
+  ansible.builtin.stat:
+    path: "{{ ccf_settings.ssh_public_key_file }}"
+    follow: true
+  register: ccf_ssh_key_file
+  when: ccf_settings.ssh_public_key_file | length > 0
+
+- name: Require a readable SSH public-key file
+  ansible.builtin.assert:
+    that:
+      - ccf_ssh_key_file.stat.exists
+      - ccf_ssh_key_file.stat.isreg | default(false)
+      - ccf_ssh_key_file.stat.readable | default(false)
+    fail_msg: CCF_SSH_PUBLIC_KEY_FILE must refer to a readable public-key file.
+  when: ccf_settings.ssh_public_key_file | length > 0
+
+- name: Resolve SSH public key
+  ansible.builtin.set_fact:
+    ccf_ssh_key: "{{ (lookup('ansible.builtin.file', ccf_settings.ssh_public_key_file) if ccf_settings.ssh_public_key_file | length > 0 else ccf_settings.ssh_public_key) | trim }}"
+  when: ccf_settings.ssh_public_key | length > 0 or ccf_settings.ssh_public_key_file | length > 0
+  no_log: true
+
+- name: Require a single SSH public key
+  ansible.builtin.assert:
+    that:
+      - ccf_ssh_key is match('^(ssh-[A-Za-z0-9@._+-]+|ecdsa-[A-Za-z0-9@._+-]+|sk-[A-Za-z0-9@._+-]+) [A-Za-z0-9+/=]+( [^\\r\\n]*)?$')
+    fail_msg: CCF SSH key must be a single public key, not private key material.
