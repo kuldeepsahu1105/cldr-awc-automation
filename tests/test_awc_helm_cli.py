@@ -42,7 +42,7 @@ class AwcHelmCliTest(unittest.TestCase):
                 invocation["args"],
                 [
                     "-i", str(ROOT / "inventory/hosts.yml"),
-                    str(ROOT / "playbooks/awc-install-helm.yml"),
+                    str(ROOT / "playbooks/install-awc-app-with-helm.yml"),
                     "-e", "@" + str(variables),
                 ],
             )
@@ -95,7 +95,7 @@ class AwcHelmCliTest(unittest.TestCase):
                 invocation["args"],
                 [
                     "-i", str(ROOT / "inventory/hosts.yml"),
-                    str(ROOT / "playbooks/awc-provision.yml"),
+                    str(ROOT / "playbooks/deploy-ccf-cluster-and-install-awc-app.yml"),
                     "-e", "@" + str(variables),
                     "-e", "awc_deployment_method=helm",
                 ],

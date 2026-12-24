@@ -50,10 +50,10 @@
         timeout: "{{ shared_ssh_wait_timeout | default(600) }}"
 
 - name: Configure shared identity services
-  ansible.builtin.import_playbook: shared-identity.yml
+  ansible.builtin.import_playbook: configure-shared-identity.yml
 
 - name: Configure shared NFS storage
-  ansible.builtin.import_playbook: shared-nfs.yml
+  ansible.builtin.import_playbook: configure-shared-nfs.yml
 
 - name: Record shared-service endpoints
   hosts: localhost

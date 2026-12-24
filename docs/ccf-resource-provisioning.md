@@ -12,7 +12,7 @@ The corresponding standalone collection modules are
 and `cldr.automation.ccf_cloud_credential`. The generic `ccf_resource` module
 remains available for existing callers.
 
-`playbooks/ccf-resource-creation.yml` orchestrates selected independent
+`playbooks/configure-ccf-credentials-and-profiles.yml` orchestrates selected independent
 operations. Set one or more of `ccf_resources_manage_cloud`,
 `ccf_resources_manage_robot`, `ccf_resources_manage_access`,
 `ccf_resources_manage_standalone`, `ccf_resources_manage_dns`, and
@@ -46,7 +46,7 @@ for this operation. Domain-admin login and robot keys are both accepted by
 these modules; actual authorization depends on CCF. HTTP 403 is reported
 explicitly and no authentication method is assumed to have permission.
 
-* `playbooks/ccf-certificate-profile.yml`: set `ccf_certificate_name` and
+* `playbooks/configure-ccf-certificate-profile.yml`: set `ccf_certificate_name` and
   optionally `ccf_certificate_issuer` (`self-signed`, `letsencrypt`, `custom-ca`,
   `venafi`, or `none`); ensure defaults to `letsencrypt`. `none` requires an
   existing profile. For Let's Encrypt set `ccf_certificate_acme_email` and
@@ -56,7 +56,7 @@ explicitly and no authentication method is assumed to have permission.
   ```yaml
   ccf_certificate_trust_bundle:
     - name: approved-issuer-roots
-      pem_bundle: "{{ lookup('ansible.builtin.file', '/secure/path/approved-ca-bundle.pem') }}"
+      pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/approved-ca-bundle.pem') }}"
   ```
 
   Supply the reviewed CA certificates for the selected issuer and environment;
@@ -68,7 +68,7 @@ explicitly and no authentication method is assumed to have permission.
   unavailable inventory fails without updating the profile. PEM files must
   contain only valid X.509 certificates, not private keys. The profile trust
   bundle is distinct from `CCF_CA_FILE`, which verifies TLS to the CCF API and
-  remains enabled. `awc-provision.yml` and `awc-provision-resources.yml` validate
+  remains enabled. `deploy-ccf-cluster-and-install-awc-app.yml` and `configure-awc-profiles-and-deploy-awc.yml` validate
   these certificate inputs before their bootstrap or resource writes; validation
   cannot establish CA provenance. Custom CA creation needs
   `ccf_certificate_provider_config` with `customCaCert` and `customCaPrivateKey`.
@@ -77,7 +77,7 @@ explicitly and no authentication method is assumed to have permission.
   `venafiZoneUuid` and `venafiApiKey`. For an issuer not supported for creation,
   such as DigiCert, set `ccf_certificate_action: lookup` and its exact reported
   issuer as `ccf_certificate_issuer`. Creation does not attach or set a default.
-* `playbooks/ccf-dns-credential.yml`: for default AWS ensure, set `ccf_dns_credential_name` and
+* `playbooks/manage-ccf-dns-credential.yml`: for default AWS ensure, set `ccf_dns_credential_name` and
   `ccf_dns_credential_domain`, `ccf_dns_zone_type` (`public` or `private`),
   and boolean `ccf_dns_use_lets_encrypt`. To create an AWS Route 53 credential,
   additionally set `ccf_dns_hosted_zone_id` and `ccf_dns_aws_region`.
@@ -103,7 +103,7 @@ explicitly and no authentication method is assumed to have permission.
   provider identifiers as above, but omit AWS access keys, Azure client secret,
   or GCP service-account JSON respectively. The playbook does not create,
   configure, or verify the cluster's federated identity, trust, and DNS permissions.
-* `playbooks/ccf-cloud-credential.yml`: choose `ccf_cloud_provider` (`aws`,
+* `playbooks/configure-ccf-cloud-credential.yml`: choose `ccf_cloud_provider` (`aws`,
   `azure`, `gcp`, or `ccc`; default `aws`) and set `ccf_cloud_credential_name`.
   For AWS set `ccf_cloud_aws_region` and `ccf_cloud_vpc_mode` (`Import`,
   the default, or `Create`). Import requires `ccf_cloud_vpc_id`; create must

@@ -13,7 +13,7 @@ they have not been validated end to end against a live deployment.
    tools, Docker, Terraform, AWS CLI or `keytool`. Their example configuration
    and linked guide identify these dependencies.
 2. Make a private copy of the relevant example under `config/`. Keep secrets in
-   Ansible Vault or another protected source, and keep secret-bearing files
+   a protected source, and keep secret-bearing files
    owner-only. Wrapper `--vars` files must be regular files with no group or
    other permissions, not symlinks.
 3. Configure exact targets, credentials, trusted CA files and allowed networks.
@@ -25,7 +25,7 @@ they have not been validated end to end against a live deployment.
 
 For CCF wrappers and most CCF playbooks, start with
 [`config/awc.env.example`](../config/awc.env.example). Select a different file
-with `AWC_ENV_FILE=/absolute/path/awc.env`. Direct CCF Ansible playbooks also
+with `AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"`. Direct CCF Ansible playbooks also
 accept `CCF_AUTOMATION_ENV_FILE`, which takes precedence. The file is parsed as
 literal assignments, not sourced or shell-expanded. Environment variables
 override corresponding file values, including explicitly empty values. Do not
@@ -41,15 +41,127 @@ remote behavior. Do not assume `--check` is supported: several API mutation
 playbooks explicitly reject it. Standard Ansible options are described by
 `ansible-playbook --help`.
 
+## Single-file installation and data services
+
+Copy either [`install.example.yml`](../config/install.example.yml) or
+[`install.env.example`](../config/install.env.example) to a user-owned regular
+file with mode 0600. Symlinks and group/other access are rejected. YAML requires
+PyYAML and contains an `environment` mapping of uppercase string settings plus
+native `ccf_` and `awc_` Ansible variables. This single-file runner does not
+decode Ansible Vault tags; use a protected plaintext file. Dotenv is literal,
+not sourced: common CCF/AWC environment keys remain environment settings; other
+`CCF_` and `AWC_` names map to lowercase Ansible variables. Use `JSON_` before a
+variable name for structured or other JSON-typed values, for example
+`JSON_AWC_CATALOG_FEATURES='{"strictAceRBAC":true}'`. Documented boolean
+settings accept `true` or `false`. Shell expressions are not expanded, except
+that `AWC_ARTIFACTS_BASE` accepts a leading `$HOME`, `${HOME}`, `$PWD`, or
+`${PWD}` as described below.
+Exported environment settings override matching file environment settings,
+including empty values; dotenv variable settings may also be overridden.
+Temporary translated inputs are owner-only and removed after the process exits.
+Run the examples from the repository root; the setup commands in the README
+create the private `.artifacts/coepse/` input location. Place the selected CA
+bundle there before running the installer. The trust-bundle file path is resolved
+from the invoking directory; use absolute paths for other file overrides.
+Dotenv values are not shell-expanded.
+
+Set `AWC_ARTIFACTS_BASE` in the YAML `environment` mapping or dotenv file to an
+existing absolute directory. For example, `AWC_ARTIFACTS_BASE: "$HOME"` in
+YAML or `AWC_ARTIFACTS_BASE="$HOME"` in dotenv places default secrets and
+kubeconfigs under `$HOME/.artifacts/<PREFIX>/`. An exported
+`AWC_ARTIFACTS_BASE` overrides the file. With no setting, the base is the
+invoking directory. Only the leading `$HOME` or `$PWD` token (also accepted
+in braces) is substituted; no shell is executed. Explicit per-path overrides
+still take precedence. Existing files are not moved when the base changes.
+The trust-bundle path is independent of this setting.
+
+Set `PREFIX` to 4–10 lowercase letters, digits or hyphens, beginning with a
+letter. Newly managed CCF names and AWC release names use `PREFIX-`; this
+workflow requires explicit create-or-reuse names to use that prefix. An existing
+cloud credential or DNS credential selected for lookup can have a different
+name. AWC controls the project created by a blueprint; its generated project
+name has not been verified. Fixed chart-internal names are not renamed.
+For an existing installation with a legacy release name, set `awc_release_name`
+or `awc_catalog_release` explicitly when using `install-awc-app` or
+`deploy-data-service`; new deployments default to `<PREFIX>-awc`.
+Set the provider's flavors and existing CCF cloud credential. Configure DNS
+and certificate profiles independently from that provider. The default catalog
+path needs a CCF repository name, registry credentials, AWC account, LDAP
+credentials, base/cluster domains and marketplace registry. Select `helm` and
+add the Helm-specific fields in [`awc-helm.example.yml`](../config/awc-helm.example.yml)
+for Helm instead. Review certificate roots, access rules, platform prerequisites
+and network connectivity. The Cloudera VPN ingress defaults do not prove that
+every infrastructure firewall or load balancer is restricted.
+
+```sh
+# One command: existing CCF through the AWC application
+make install AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"
+# Or: ./awc install-from-ccf --config "$PWD/.artifacts/coepse/install.yml"
+
+# Independent logical stages, using the same input:
+./awc deploy-ccf-cluster --config "$PWD/.artifacts/coepse/install.yml"
+./awc install-awc-app --config "$PWD/.artifacts/coepse/install.yml"
+# Optional earlier CCF profile/credential stage:
+./awc configure-ccf-prerequisites-for-awc --config "$PWD/.artifacts/coepse/install.yml"
+```
+
+The cluster stage also reconciles CCF profiles and creates or reuses the AWC
+project; it saves the AWC kubeconfig to `<base>/.artifacts/<PREFIX>/kubeconfigs/awc.yaml`
+unless overridden. Robot credentials, SSH keys and AWC access keys default under
+`<base>/.artifacts/<PREFIX>/secrets/`. These directories
+are owner-only; `.artifacts/` is git-ignored within this repository. To reuse an existing credential
+store, explicitly set `CCF_ROBOT_CREDENTIAL_DIR`, `CCF_SSH_KEY_DIR`, or
+`AWC_CREDENTIAL_HOME` as appropriate; do not generate a replacement robot key
+blindly. Direct lower-level playbook invocations retain their previous defaults.
+The app stage looks up existing DNS and certificate profiles, verifies project and profile identity,
+and creates or reuses a project kubeconfig; it does not provision cluster nodes.
+Either stage may bootstrap the robot when domain-admin credentials are used.
+The first stage may be rerun, but a CCF cluster commit whose outcome is uncertain
+must be inspected before retrying. The one-command path composes these same
+operations in one Ansible run and passes identities and credentials in memory.
+
+To deploy a data service, configure an existing AWC token or client credentials,
+storage, Vault and identity prerequisites, and a v1 request. The YAML input can
+contain `awc_deployment_request` as a mapping; dotenv can use
+`JSON_AWC_DEPLOYMENT_REQUEST`. Alternatively, `AWC_DEPLOYMENT_FILE` may point to
+a separate private JSON request using an absolute path. See
+[`awc-data-service-integrations.example.yml`](../config/awc-data-service-integrations.example.yml).
+Then run:
+
+```sh
+./awc deploy-data-service --config "$PWD/.artifacts/coepse/install.yml"
+# Or: make deploy-data-service AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"
+```
+
+AWC owns creation of the data-service CCF project. After deployment and role
+reconciliation, collection reads all registered RemoteClusters and matching
+Secrets in `ace-hub-system`, verifies their identity labels, and stores their
+kubeconfigs under `<base>/.artifacts/<PREFIX>/kubeconfigs/data-services/`, scoped by
+AWC Console and hub API server. Override the absolute root with
+`awc_data_service_kubeconfig_dir` or `AWC_DATA_SERVICE_KUBECONFIG_DIR`.
+The hub kubeconfig must be owner-only; `kubectl` and read permission for the
+RemoteClusters and Secrets are required. Empty or incomplete inventories,
+identity mismatches and differing existing files fail rather than guess or
+overwrite. Collection is not proof of workload readiness and cannot discover
+unregistered clusters. If it fails, some files or the data-service deployment
+may already exist; inspect them before retrying.
+Direct invocations of `manage-awc-data-service-deployment.yml` retain their
+previous behavior; set `awc_collect_workload_kubeconfigs: true` to enable the
+same collection there.
+
+The YAML layout is a handoff input for a future CCF installer; generating it is
+not yet implemented. Existing CCF installation apply remains blocked pending
+effective ingress verification. Live end-to-end behavior is unverified.
+
 ## Choose a starting point
 
 | What you have | What to run | More detail |
 |---|---|---|
-| Existing CCF | `./ccf`, independent CCF resource playbooks, or `ccf-provision-cluster.yml` | [CCF resources](ccf-resource-provisioning.md), [cluster inputs](../config/ccf-cluster.example.yml) |
-| Existing CCF and Kubernetes cluster | `./awc provision --method helm --vars FILE` or `--method catalog` | [AWC orchestration inputs](../config/awc-provision.example.yml) |
-| Existing CCF project and cluster | `./awc install --vars FILE`, or `awc-install-catalog.yml` | [Helm inputs](../config/awc-helm.example.yml), [catalog inputs](../config/awc-catalog.example.yml) |
-| Existing AWC | `./awc services`, integration playbooks, `./awc deploy` | [Integration inputs](../config/awc-data-service-integrations.example.yml), [data services](operations-reference.md#deploy-a-data-service-on-an-existing-awc) |
-| Existing SSH hosts | `shared-identity.yml` and/or `shared-nfs.yml` | [Shared-service inputs](../config/shared-services.example.yml) |
+| Existing CCF | `./ccf`, independent CCF resource playbooks, or `deploy-ccf-cluster.yml` | [CCF resources](ccf-resource-provisioning.md), [cluster inputs](../config/ccf-cluster.example.yml) |
+| Existing CCF | `./awc install-from-ccf --config FILE` | [Single-file installation](#single-file-installation-and-data-services) |
+| Existing CCF project and cluster | `./awc install-awc-app --config FILE`, or `install-awc-app-with-ccf-catalog.yml` | [Helm inputs](../config/awc-helm.example.yml), [catalog inputs](../config/awc-catalog.example.yml) |
+| Existing AWC | `./awc list-data-services`, integration playbooks, `./awc deploy-data-service --config FILE` | [Integration inputs](../config/awc-data-service-integrations.example.yml), [data services](operations-reference.md#deploy-a-data-service-on-an-existing-awc) |
+| Existing SSH hosts | `configure-shared-identity.yml` and/or `configure-shared-nfs.yml` | [Shared-service inputs](../config/shared-services.example.yml) |
 | Infrastructure prerequisites | Prepare a handoff; review and apply infrastructure separately | [Prerequisite handoff](prerequisite-handoff.md) |
 | CCF installer configuration | `bin/cluster preflight` or the infrastructure command preview | [Installer limitations](ccf-prerequisite-chain.md#optional-chain-limitation) |
 
@@ -68,24 +180,24 @@ set its values in the environment file or use the corresponding playbook.
 
 | Command | Action |
 |---|---|
-| `./ccf context` | Resolve domain and organization. |
-| `./ccf projects` | List accessible projects. |
-| `./ccf robot` | Create or reuse a robot and its private local credentials. |
-| `./ccf access-profile` | Create or reconcile the SSH access profile and restricted allowed hosts. |
-| `./ccf standalone-profile` | Create or reuse a standalone VM profile. |
-| `./ccf ensure-project` | Create or reuse a project; this does not create a cluster. |
-| `./ccf catalog` / `./ccf catalogs` | Create or update a catalog / list catalogs. |
-| `./ccf repository` / `./ccf repositories` | Import or reuse a repository / list repositories. |
-| `./ccf catalog-app` / `./ccf catalog-apps` | Create or update / list catalog applications. |
-| `./ccf project-app` / `./ccf project-apps` | Install or reuse / list project applications. |
+| `./ccf show-context` | Resolve domain and organization. |
+| `./ccf list-projects` | List accessible projects. |
+| `./ccf configure-robot-user` | Create or reuse a robot and its private local credentials. |
+| `./ccf configure-access-profile` | Create or reconcile the SSH access profile and restricted allowed hosts. |
+| `./ccf configure-standalone-profile` | Create or reuse a standalone VM profile. |
+| `./ccf configure-project` | Create or reuse a project; this does not create a cluster. |
+| `./ccf configure-catalog` / `./ccf list-catalogs` | Create or update a catalog / list catalogs. |
+| `./ccf configure-repository` / `./ccf list-repositories` | Import or reuse a repository / list repositories. |
+| `./ccf configure-catalog-app` / `./ccf list-catalog-apps` | Create or update / list catalog applications. |
+| `./ccf install-project-app` / `./ccf list-project-apps` | Install or reuse / list project applications. |
 
 For example:
 
 ```sh
-export AWC_ENV_FILE=/secure/team-a/awc.env
-./ccf context
-./ccf projects
-./ccf access-profile
+export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
+./ccf show-context
+./ccf list-projects
+./ccf configure-access-profile
 ```
 
 New access profiles use restricted `EXTERNAL_CIDRS`, or explicit
@@ -98,30 +210,27 @@ provider. ExternalDNS is a controller, not itself a DNS credential provider.
 
 ## AWC wrapper
 
-`./awc --help` shows the command syntax. `--vars FILE` can be repeated for
-`install`, `helm install` and `deploy`; Ansible processes files in the supplied
-order. `provision`, `storage` and `roles` accept exactly one `--vars FILE`.
-`list` and `services` accept no variables files. No other wrapper options are
-accepted.
+`./awc --help` shows command syntax. The single-file operations above accept
+`--config FILE`. The separate-vars commands below accept protected `--vars`
+files. Older unqualified aliases remain available for compatibility.
 
 | Command | Action and configuration |
 |---|---|
-| `./awc provision --method catalog --vars FILE` | Bootstrap and provision using the CCF catalog path. |
-| `./awc provision --method helm --vars FILE` | Bootstrap and provision using the Helm path. |
-| `./awc install --vars FILE` | Install or upgrade with Helm; equivalent to `./awc helm install --vars FILE`. Independent of `awc.env`. |
-| `./awc list` or `./awc services` | List data-service deployments from the configured AWC. |
-| `./awc deploy [--vars FILE ...]` | Create or reuse a deployment after prerequisite checks. |
-| `./awc storage --vars FILE` | Register or resume a configured platform storage service. |
-| `./awc roles --vars FILE` | Inventory or, when explicitly enabled, reconcile deployment roles. |
+| `./awc install-with-vars --method catalog\|helm --vars FILE` | Bootstrap and provision using separate vars and `awc.env`. |
+| `./awc install-awc-with-helm --vars FILE` | Install or upgrade with Helm; independent of `awc.env`. |
+| `./awc list-data-services` | List data-service deployments from the configured AWC. |
+| `./awc deploy-data-service-with-vars [--vars FILE ...]` | Deploy after prerequisite checks with separate variables. |
+| `./awc register-storage-service --vars FILE` | Register or resume a configured platform storage service. |
+| `./awc reconcile-data-service-roles --vars FILE` | Inventory or, when explicitly enabled, reconcile deployment roles. |
 
 Example:
 
 ```sh
-export AWC_ENV_FILE=/secure/team-a/awc.env
-./awc services
-./awc storage --vars /secure/team-a/integrations.yml
-./awc deploy --vars /secure/team-a/integrations.yml
-./awc roles --vars /secure/team-a/integrations.yml
+export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
+./awc list-data-services
+./awc register-storage-service --vars "$PWD/.artifacts/coepse/integrations.yml"
+./awc deploy-data-service-with-vars --vars "$PWD/.artifacts/coepse/integrations.yml"
+./awc reconcile-data-service-roles --vars "$PWD/.artifacts/coepse/integrations.yml"
 ```
 
 For deployment, configure the existing Vault canary, identity probe, AWC
@@ -196,7 +305,7 @@ for the named CCF actions in the preceding table: `projects`, `context`,
 The common pattern is:
 
 ```sh
-ansible-playbook -i inventory/hosts.yml playbooks/PLAYBOOK.yml -e @/secure/vars.yml
+ansible-playbook -i inventory/hosts.yml playbooks/PLAYBOOK.yml -e @"$PWD/.artifacts/coepse/vars.yml"
 ```
 
 The inventory argument is needed for SSH-host workflows; localhost playbooks
@@ -209,26 +318,26 @@ are not ready-to-run production configurations.
 
 | Playbook | Purpose and inputs |
 |---|---|
-| `ccf-context.yml` | Resolve existing domain and organization. |
-| `ccf-project.yml` | Create/reuse a project; `ccf_project_action=list` lists and `inspect` inspects. |
-| `ccf-robot-user.yml` | Create/reuse a robot; domain-admin bootstrap and local credential storage. |
-| `ccf-access-profile.yml`, `ccf-standalone-profile.yml` | Manage access and standalone profiles. |
-| `ccf-catalog.yml`, `ccf-repository.yml`, `ccf-catalog-app.yml`, `ccf-project-app.yml` | Manage the named resources; their `*_action=list` variants list instead. See [operations](operations-reference.md#ccf-workflows). |
-| `ccf-cloud-credential.yml`, `ccf-dns-credential.yml`, `ccf-certificate-profile.yml` | Independent credentials and certificate profile; use [resource inputs](../config/ccf-resources.example.yml) and the [provider guide](ccf-resource-provisioning.md). |
-| `ccf-resource-creation.yml` | Run selected resource playbooks; select the `ccf_resources_manage_*` switches in the [provider guide](ccf-resource-provisioning.md). |
-| `ccf-provision-cluster.yml` | Create or reuse a CCF Kubernetes cluster; use [cluster inputs](../config/ccf-cluster.example.yml). |
-| `ccf-hosts-check.yml`, `ccf-installer-prerequisites.yml`, `ccf-installer.yml`, `ccf-cluster-health.yml` | The host, preflight, installer preview and node-health operations described above. |
-| `ccf-post-install.yml` | Explicit ingress, DNS, HTTPS and workload checks; [examples and limits](ccf-prerequisite-chain.md#optional-read-only-post-install-checks). |
-| `ccf-post-install-kubespray.yml` | Create or reuse a CCF Kubernetes version; mutation requires explicit approval. See the same [post-install guide](ccf-prerequisite-chain.md#optional-read-only-post-install-checks). |
+| `show-ccf-context.yml` | Resolve existing domain and organization. |
+| `manage-ccf-project.yml` | Create/reuse a project; `ccf_project_action=list` lists and `inspect` inspects. |
+| `configure-ccf-robot-user.yml` | Create/reuse a robot; domain-admin bootstrap and local credential storage. |
+| `configure-ccf-access-profile.yml`, `configure-ccf-standalone-profile.yml` | Manage access and standalone profiles. |
+| `manage-ccf-catalog.yml`, `manage-ccf-repository.yml`, `manage-ccf-catalog-application.yml`, `manage-ccf-project-application.yml` | Manage the named resources; their `*_action=list` variants list instead. See [operations](operations-reference.md#ccf-workflows). |
+| `configure-ccf-cloud-credential.yml`, `manage-ccf-dns-credential.yml`, `configure-ccf-certificate-profile.yml` | Independent credentials and certificate profile; use [resource inputs](../config/ccf-resources.example.yml) and the [provider guide](ccf-resource-provisioning.md). |
+| `configure-ccf-credentials-and-profiles.yml` | Run selected resource playbooks; select the `ccf_resources_manage_*` switches in the [provider guide](ccf-resource-provisioning.md). |
+| `deploy-ccf-cluster.yml` | Create or reuse a CCF Kubernetes cluster; use [cluster inputs](../config/ccf-cluster.example.yml). |
+| `check-ccf-hosts.yml`, `check-ccf-installer-prerequisites.yml`, `run-ccf-installer.yml`, `check-ccf-cluster-health.yml` | The host, preflight, installer preview and node-health operations described above. |
+| `verify-ccf-post-install.yml` | Explicit ingress, DNS, HTTPS and workload checks; [examples and limits](ccf-prerequisite-chain.md#optional-read-only-post-install-checks). |
+| `configure-ccf-kubernetes-version.yml` | Create or reuse a CCF Kubernetes version; mutation requires explicit approval. See the same [post-install guide](ccf-prerequisite-chain.md#optional-read-only-post-install-checks). |
 | `collect-ccf-runtime-credentials.yml` | Collect selected CCF, Grafana and Tekton credentials and an optional local Vault initialization file privately; [instructions](ccf-runtime-credentials.md). |
 
 For example, after preparing the two separate configuration files:
 
 ```sh
-export AWC_ENV_FILE=/secure/team-a/awc.env
-ansible-playbook playbooks/ccf-dns-credential.yml -e @/secure/team-a/resources.yml
-ansible-playbook playbooks/ccf-certificate-profile.yml -e @/secure/team-a/resources.yml
-ansible-playbook playbooks/ccf-provision-cluster.yml -e @/secure/team-a/cluster.yml
+export AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env"
+ansible-playbook playbooks/manage-ccf-dns-credential.yml -e @"$PWD/.artifacts/coepse/resources.yml"
+ansible-playbook playbooks/configure-ccf-certificate-profile.yml -e @"$PWD/.artifacts/coepse/resources.yml"
+ansible-playbook playbooks/deploy-ccf-cluster.yml -e @"$PWD/.artifacts/coepse/cluster.yml"
 ```
 
 Independent invocations do not share Ansible facts. Transfer any needed
@@ -242,19 +351,19 @@ in that guide; the profile bundle is distinct from the CCF API's TLS CA file.
 
 | Playbook | Purpose and inputs |
 |---|---|
-| `awc-bootstrap.yml` | Domain-admin bootstrap and optional cloud credential/robot creation; [orchestration inputs](../config/awc-provision.example.yml). |
-| `awc-provision-resources.yml` | CCF resources and the selected AWC installation path. |
-| `awc-provision.yml` | Compose bootstrap and resource/installation stages; use `./awc provision` or Ansible. |
-| `awc-provision-from-prerequisites.yml` | Consume a prepared handoff and provision AWC; optional installer apply remains blocked. [Handoff guide](prerequisite-handoff.md). |
-| `awc-install-helm.yml`, `awc-install-catalog.yml` | Independent installation methods; use their [Helm](../config/awc-helm.example.yml) or [catalog](../config/awc-catalog.example.yml) example. |
-| `awc-data-service.yml` | List or deploy using the AWC environment file and integration inputs. |
-| `awc-app-deployment.yml`, `awc-app-teardown.yml` | Independent v0 application deployment or removal. Removal changes the selected cluster; inspect it first. Inputs are in the playbook and module documentation. |
+| `bootstrap-awc-ccf-credentials.yml` | Domain-admin bootstrap and optional cloud credential/robot creation; [orchestration inputs](../config/awc-provision.example.yml). |
+| `configure-awc-profiles-and-deploy-awc.yml` | CCF resources and the selected AWC installation path. |
+| `deploy-ccf-cluster-and-install-awc-app.yml` | Compose bootstrap and resource/installation stages; use `./awc install-with-vars` or Ansible. |
+| `install-ccf-and-awc-from-prerequisites.yml` | Consume a prepared handoff and provision AWC; optional installer apply remains blocked. [Handoff guide](prerequisite-handoff.md). |
+| `install-awc-app-with-helm.yml`, `install-awc-app-with-ccf-catalog.yml` | Independent installation methods; use their [Helm](../config/awc-helm.example.yml) or [catalog](../config/awc-catalog.example.yml) example. |
+| `manage-awc-data-service-deployment.yml` | List or deploy using the AWC environment file and integration inputs. |
+| `deploy-awc-marketplace-application.yml`, `remove-awc-application-cluster.yml` | Independent v0 application deployment or removal. Removal changes the selected cluster; inspect it first. Inputs are in the playbook and module documentation. |
 | `connect-awc-vault.yml`, `register-awc-storage-service.yml`, `reconcile-awc-deployment-roles.yml` | Independently connect Vault, register storage or inventory/reconcile roles. See [integration inputs](../config/awc-data-service-integrations.example.yml). |
-| `awc-sso-config.yml` | Configure SAML/LDAP; use [SSO inputs](../config/awc-sso.example.yml). |
-| `awc-teardown.yml` | **Destructive:** uninstall and delete the confirmed AWC project and its servers; [teardown inputs](../config/awc-teardown.example.yml). Experience clusters must be removed first. |
+| `configure-awc-sso.yml` | Configure SAML/LDAP; use [SSO inputs](../config/awc-sso.example.yml). |
+| `remove-catalog-managed-awc-project.yml` | **Destructive:** uninstall and delete the confirmed AWC project and its servers; [teardown inputs](../config/awc-teardown.example.yml). Experience clusters must be removed first. |
 | `provision-shared-services.yml` | Provision a dedicated CCF project and VMs, without configuring services. |
 | `deploy-shared-services.yml` | Provision the dedicated project and VMs, then configure selected identity/NFS services. |
-| `shared-identity.yml`, `shared-nfs.yml` | Configure already reachable hosts in `idp_grp` and/or `nfs_grp`; [shared-service inputs](../config/shared-services.example.yml). |
+| `configure-shared-identity.yml`, `configure-shared-nfs.yml` | Configure already reachable hosts in `idp_grp` and/or `nfs_grp`; [shared-service inputs](../config/shared-services.example.yml). |
 | `record-deployment-manifest.yml` | Save target-scoped URLs and references to existing credential files; [manifest guide](deployment-manifests.md). |
 
 Provisioning shared VMs commits changes for the entire CCF project. Use a
@@ -338,7 +447,7 @@ effects before any authorized apply; the plan checker has limited coverage.
 
 `make help` displays wrapper help; `make menu`, `make projects` and
 `make context` are CCF shortcuts. `make test` runs the local Python test suite.
-`AWC_ENV_FILE=/absolute/path make projects` selects a CCF environment file.
+`AWC_ENV_FILE="$PWD/.artifacts/coepse/awc.env" make projects` selects a CCF environment file.
 
 ## Private outputs and recovery
 

@@ -8,20 +8,20 @@ usage() {
   cat <<'EOF'
 Usage:
   ./ccf                       Interactive CCF menu
-  ./ccf projects              List existing CCF projects
-  ./ccf context               Resolve CCF domain and organization
-  ./ccf access-profile        Create or reconcile the SSH access profile
-  ./ccf standalone-profile    Create or reuse a standalone VM profile
-  ./ccf catalog               Create or update a CCF catalog
-  ./ccf catalogs              List CCF catalogs
-  ./ccf repository            Import or reuse an application repository
-  ./ccf repositories          List available application repositories
-  ./ccf catalog-app           Create or update a catalog application
-  ./ccf catalog-apps          List applications in a catalog
-  ./ccf project-app           Install or reuse a project application
-  ./ccf project-apps          List project applications
-  ./ccf robot                 Create or reuse the robot account
-  ./ccf ensure-project        Create or reuse the project (not a cluster)
+  ./ccf list-projects              List existing CCF projects
+  ./ccf show-context               Resolve CCF domain and organization
+  ./ccf configure-access-profile   Create or reconcile the SSH access profile
+  ./ccf configure-standalone-profile  Create or reuse a standalone VM profile
+  ./ccf configure-catalog          Create or update a CCF catalog
+  ./ccf list-catalogs              List CCF catalogs
+  ./ccf configure-repository       Import or reuse an application repository
+  ./ccf list-repositories          List available application repositories
+  ./ccf configure-catalog-app      Create or update a catalog application
+  ./ccf list-catalog-apps          List applications in a catalog
+  ./ccf install-project-app        Install or reuse a project application
+  ./ccf list-project-apps          List project applications
+  ./ccf configure-robot-user       Create or reuse the robot account
+  ./ccf configure-project          Create or reuse the project (not a cluster)
 
 The default configuration file is config/awc.env. Set AWC_ENV_FILE to
 override it. Resource operations can modify CCF.
@@ -34,20 +34,20 @@ run_operation() {
   local -a operation_args=()
   config_path="$(cd "$(dirname "$env_file")" && pwd)/$(basename "$env_file")"
   case "$1" in
-    projects) playbook=ccf-project.yml; operation_args=(-e ccf_project_action=list) ;;
-    context) playbook=ccf-context.yml ;;
-    access-profile) playbook=ccf-access-profile.yml ;;
-    standalone-profile) playbook=ccf-standalone-profile.yml ;;
-    catalog) playbook=ccf-catalog.yml ;;
-    catalogs) playbook=ccf-catalog.yml; operation_args=(-e ccf_catalog_action=list) ;;
-    repository) playbook=ccf-repository.yml ;;
-    repositories) playbook=ccf-repository.yml; operation_args=(-e ccf_repository_action=list) ;;
-    catalog-app) playbook=ccf-catalog-app.yml ;;
-    catalog-apps) playbook=ccf-catalog-app.yml; operation_args=(-e ccf_catalog_app_action=list) ;;
-    project-app) playbook=ccf-project-app.yml ;;
-    project-apps) playbook=ccf-project-app.yml; operation_args=(-e ccf_project_app_action=list) ;;
-    robot) playbook=ccf-robot-user.yml ;;
-    ensure-project) playbook=ccf-project.yml ;;
+    projects) playbook=manage-ccf-project.yml; operation_args=(-e ccf_project_action=list) ;;
+    context) playbook=show-ccf-context.yml ;;
+    access-profile) playbook=configure-ccf-access-profile.yml ;;
+    standalone-profile) playbook=configure-ccf-standalone-profile.yml ;;
+    catalog) playbook=manage-ccf-catalog.yml ;;
+    catalogs) playbook=manage-ccf-catalog.yml; operation_args=(-e ccf_catalog_action=list) ;;
+    repository) playbook=manage-ccf-repository.yml ;;
+    repositories) playbook=manage-ccf-repository.yml; operation_args=(-e ccf_repository_action=list) ;;
+    catalog-app) playbook=manage-ccf-catalog-application.yml ;;
+    catalog-apps) playbook=manage-ccf-catalog-application.yml; operation_args=(-e ccf_catalog_app_action=list) ;;
+    project-app) playbook=manage-ccf-project-application.yml ;;
+    project-apps) playbook=manage-ccf-project-application.yml; operation_args=(-e ccf_project_app_action=list) ;;
+    robot) playbook=configure-ccf-robot-user.yml ;;
+    ensure-project) playbook=manage-ccf-project.yml ;;
     *) echo "Unknown CCF operation: $1" >&2; return 2 ;;
   esac
   CCF_AUTOMATION_ENV_FILE="$config_path" ANSIBLE_CONFIG="$root/ansible.cfg" \
@@ -83,6 +83,23 @@ menu() {
     fi
   done
 }
+
+case "${1:-}" in
+  list-projects) set -- projects "${@:2}" ;;
+  show-context) set -- context "${@:2}" ;;
+  configure-access-profile) set -- access-profile "${@:2}" ;;
+  configure-standalone-profile) set -- standalone-profile "${@:2}" ;;
+  configure-catalog) set -- catalog "${@:2}" ;;
+  list-catalogs) set -- catalogs "${@:2}" ;;
+  configure-repository) set -- repository "${@:2}" ;;
+  list-repositories) set -- repositories "${@:2}" ;;
+  configure-catalog-app) set -- catalog-app "${@:2}" ;;
+  list-catalog-apps) set -- catalog-apps "${@:2}" ;;
+  install-project-app) set -- project-app "${@:2}" ;;
+  list-project-apps) set -- project-apps "${@:2}" ;;
+  configure-robot-user) set -- robot "${@:2}" ;;
+  configure-project) set -- ensure-project "${@:2}" ;;
+esac
 
 case "${1:-}" in
   '') menu ;;

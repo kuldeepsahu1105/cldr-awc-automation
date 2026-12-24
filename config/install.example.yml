@@ -1,0 +1,75 @@
+---
+# One private input for the existing-CCF workflow and optional data service.
+# Copy to the git-ignored .artifacts/coepse directory, chmod 600, and replace example values.
+# CCF installer handoff generation is not implemented yet.
+environment:
+  CCF_API_URL: "https://api.ccf.example.com"
+  CCF_DOMAIN: "example"
+  PREFIX: "coepse"
+  # Optional base directory; default is the invoking directory.
+  # AWC_ARTIFACTS_BASE: "$HOME"
+  CCF_ORGANIZATION: ""
+  # Choose domain-admin or existing robot credentials, not both.
+  CCF_EMAIL: "admin@example.com"
+  CCF_PASSWORD: "replace-me"
+  CCF_ACCESS_KEY: ""
+  CCF_SECRET_KEY: ""
+  CCF_CA_FILE: ""
+  CCF_CLOUD_CREDENTIAL_NAME: "existing-cloud-credential"
+  CCF_REPOSITORY_NAME: "coepse-awc-repository"
+  CCF_REPOSITORY_USERNAME: "replace-me"
+  CCF_REPOSITORY_PASSWORD: "replace-me"
+  # Narrow this to the actual operator networks if needed.
+  EXTERNAL_CIDRS: "137.83.231.109/32,137.83.231.11/32,208.127.31.110/32,208.127.31.11/32"
+  # Data-service stage only: use a pre-existing token or client credentials.
+  AWC_API_URL: "https://console.cluster.example.com"
+  AWC_API_VERSION: "v1"
+  AWC_TOKEN: ""
+  AWC_CLIENT_ID: ""
+  AWC_CLIENT_SECRET: ""
+  AWC_CA_FILE: ""
+
+awc_deployment_method: catalog # catalog or helm
+awc_resource_auth: robot
+awc_cloud_credential_action: reuse
+ccf_dns_credential_action: lookup
+ccf_dns_credential_name: existing-dns
+ccf_dns_credential_domain: example.com
+ccf_certificate_name: coepse-public-acme
+ccf_certificate_issuer: letsencrypt
+ccf_certificate_acme_email: ops@example.com
+ccf_certificate_acme_server: production
+# DNS-01 needs a public authoritative zone and provider API access; it does
+# not require inbound port 80. Do not open port 80 for DNS-01.
+# Public CA certificates only. Use appropriate staging roots for ACME staging.
+ccf_certificate_trust_bundle_file: .artifacts/coepse/secrets/approved-ca-bundle.pem
+ccf_project_dns_enabled: true
+ccf_project_cert_trust_enabled: false
+# Select actual flavors from the cluster's provider, not the DNS provider.
+ccf_cluster_master_flavor: replace-master-flavor
+ccf_cluster_worker_flavor: replace-worker-flavor
+ccf_cluster_bastion_flavor: replace-bastion-flavor
+# Default: <AWC_ARTIFACTS_BASE>/.artifacts/coepse/kubeconfigs/awc.yaml.
+# To override, enter an absolute path whose parent already exists.
+
+# Catalog installation. See awc-catalog.example.yml for optional settings.
+awc_catalog_account_name: example
+awc_catalog_ldap_username: admin
+awc_catalog_ldap_password: replace-me
+awc_catalog_base_domain: example.com
+awc_catalog_cluster_domain: cluster.example.com
+awc_catalog_registry_host: container.repository.cloudera.com
+awc_catalog_marketplace_enabled: true
+awc_catalog_marketplace_registry: container.repository.cloudera.com/awc/cloudera/marketplace
+
+# For Helm instead, change awc_deployment_method and add the inputs in
+# awc-helm.example.yml. Project, kubeconfig and robot credentials are handed
+# over automatically by the orchestration; do not duplicate them.
+#
+# Optional data-service settings: add awc_storage_service, identity and Vault
+# settings from awc-data-service-integrations.example.yml. For v1, either set
+# environment.AWC_DEPLOYMENT_FILE to a private JSON request, or put its JSON
+# structure here as an awc_deployment_request mapping. Configure a pre-existing
+# AWC token or client credentials above. make deploy-data-service runs separately.
+# Workload kubeconfigs are collected in a private, hub-scoped directory under
+# .artifacts/coepse/kubeconfigs/data-services by default. An override must be absolute.

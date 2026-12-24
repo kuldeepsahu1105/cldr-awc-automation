@@ -65,10 +65,10 @@
         label: "{{ item.name | default('invalid') }}"
 
 - name: Reconcile the shared-service access profile
-  ansible.builtin.import_playbook: ccf-access-profile.yml
+  ansible.builtin.import_playbook: configure-ccf-access-profile.yml
 
 - name: Reconcile the standalone VM profile
-  ansible.builtin.import_playbook: ccf-standalone-profile.yml
+  ansible.builtin.import_playbook: configure-ccf-standalone-profile.yml
 
 - name: Provision shared-service VMs
   hosts: localhost

@@ -187,7 +187,7 @@ class ClusterWorkflowTest(unittest.TestCase):
                     )
                     result = subprocess.run(
                         ["ansible-playbook", "-i", "inventory/hosts.yml",
-                         "playbooks/ccf-provision-cluster.yml",
+                         "playbooks/deploy-ccf-cluster.yml",
                          "-e", "@config/ccf-cluster.example.yml", "-e", json.dumps(variables)],
                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=180,
                     )

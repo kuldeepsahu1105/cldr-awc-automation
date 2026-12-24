@@ -9,6 +9,7 @@
       ansible.builtin.assert:
         that:
           - awc_deployment_method | default('') in ['catalog', 'helm']
+          - awc_provision_stage | default('install') in ['resources', 'cluster', 'install', 'install-existing']
           - awc_resource_auth | default('robot') in ['admin', 'robot']
           - ccf_project_action | default('ensure') == 'ensure'
           - not ansible_check_mode
@@ -67,15 +68,16 @@
         fail_msg: Provide AWC robot credentials from bootstrap or a protected variable source.
 
 - name: Reconcile the AWC access profile
-  ansible.builtin.import_playbook: ccf-access-profile.yml
+  ansible.builtin.import_playbook: configure-ccf-access-profile.yml
+  when: awc_provision_stage | default('install') != 'install-existing'
 
 - name: Create or reuse the AWC DNS credential
-  ansible.builtin.import_playbook: ccf-dns-credential.yml
+  ansible.builtin.import_playbook: manage-ccf-dns-credential.yml
   vars:
     ccf_dns_credential_action: "{{ awc_orchestrated_dns_action }}"
 
 - name: Create or reuse the AWC certificate profile
-  ansible.builtin.import_playbook: ccf-certificate-profile.yml
+  ansible.builtin.import_playbook: configure-ccf-certificate-profile.yml
 
 - name: Select AWC cluster DNS and certificate profiles
   hosts: localhost
@@ -100,16 +102,66 @@
         awc_orchestrated_certificate_id: "{{ ccf_certificate_result.resource.id }}"
 
 - name: Create or reuse the AWC CCF cluster
-  ansible.builtin.import_playbook: ccf-provision-cluster.yml
+  ansible.builtin.import_playbook: deploy-ccf-cluster.yml
   vars:
     ccf_project_dns_credential_id: "{{ awc_orchestrated_dns_id }}"
     ccf_project_certificate_profile_id: "{{ awc_orchestrated_certificate_id }}"
+  when: awc_provision_stage | default('install') in ['cluster', 'install']
+
+- name: Resolve the existing AWC project
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Skip when not installing on an existing cluster
+      ansible.builtin.meta: end_play
+      when: awc_provision_stage | default('install') != 'install-existing'
+  tasks:
+    - name: Verify the existing project and its selected profiles
+      cldr.automation.ccf_project:
+        action: inspect
+        api_url: "{{ ccf_settings.api_url }}"
+        organization_id: "{{ ccf_organization_id | int }}"
+        name: >-
+          {{ ccf_settings.project_name if ccf_settings.project_name | length > 0 else
+             (ccf_settings.prefix ~ '-awc' if ccf_settings.prefix is match('^[a-z]') else 'awc-' ~ ccf_settings.prefix) }}
+        cloud_credential_name: "{{ ccf_settings.cloud_credential_name | default(omit, true) }}"
+        cloud_credential_id: "{{ ccf_project_cloud_credential_id | default(omit) }}"
+        access_profile_name: >-
+          {{ (ccf_settings.access_profile if ccf_settings.access_profile | length > 0 else ccf_settings.prefix ~ '-awc-node-ssh')
+             if ccf_project_access_profile_id is not defined or ccf_settings.access_profile | length > 0 else omit }}
+        access_profile_id: "{{ ccf_project_access_profile_id | default(omit) }}"
+        dns_credential_id: "{{ awc_orchestrated_dns_id }}"
+        certificate_profile_id: "{{ awc_orchestrated_certificate_id }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      register: ccf_cluster_project
+      no_log: true
+
+    - name: Download the selected project's kubeconfig
+      cldr.automation.ccf_kubeconfig:
+        api_url: "{{ ccf_settings.api_url }}"
+        project_id: "{{ ccf_cluster_project.project.id }}"
+        name: "{{ ccf_settings.prefix }}-kubeconfig"
+        dest: "{{ ccf_cluster_kubeconfig_path }}"
+        access_key: "{{ ccf_settings.access_key | default(omit, true) }}"
+        secret_key: "{{ ccf_settings.secret_key | default(omit, true) }}"
+        token: "{{ ccf_login.json.token | default(omit) }}"
+        ca_path: "{{ ccf_settings.ca_file | default(omit, true) }}"
+      no_log: true
 
 - name: Resolve the project for AWC installation
   hosts: localhost
   connection: local
   gather_facts: false
   any_errors_fatal: true
+  pre_tasks:
+    - name: Skip when not installing the AWC application
+      ansible.builtin.meta: end_play
+      when: awc_provision_stage | default('install') not in ['install', 'install-existing']
   tasks:
     - name: Require a matching project identity
       ansible.builtin.assert:
@@ -143,7 +195,7 @@
         awc_orchestrated_project_name: "{{ ccf_cluster_project.project.name }}"
 
 - name: Install AWC with the CCF catalog
-  ansible.builtin.import_playbook: awc-install-catalog.yml
+  ansible.builtin.import_playbook: install-awc-app-with-ccf-catalog.yml
   vars:
     awc_catalog_project: "{{ awc_orchestrated_project_name }}"
     awc_catalog_robot_access_key: "{{ awc_ccf_robot_credentials.access_key }}"
@@ -151,13 +203,13 @@
     awc_catalog_kubeconfig: "{{ ccf_cluster_kubeconfig_path }}"
     awc_catalog_dns_credential_id: "{{ awc_orchestrated_dns_id }}"
     awc_catalog_certificate_profile_id: "{{ awc_orchestrated_certificate_id }}"
-  when: awc_deployment_method == 'catalog'
+  when: awc_provision_stage | default('install') in ['install', 'install-existing'] and awc_deployment_method == 'catalog'
 
 - name: Install AWC with Helm
-  ansible.builtin.import_playbook: awc-install-helm.yml
+  ansible.builtin.import_playbook: install-awc-app-with-helm.yml
   vars:
     ccf_awc_project_id: "{{ awc_orchestrated_project_id }}"
     awc_taikun_robot_access_key: "{{ awc_ccf_robot_credentials.access_key }}"
     awc_taikun_robot_secret_key: "{{ awc_ccf_robot_credentials.secret_key }}"
     ccf_awc_kubeconfig_path: "{{ ccf_cluster_kubeconfig_path }}"
-  when: awc_deployment_method == 'helm'
+  when: awc_provision_stage | default('install') in ['install', 'install-existing'] and awc_deployment_method == 'helm'

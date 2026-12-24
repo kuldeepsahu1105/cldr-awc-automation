@@ -7,7 +7,7 @@ ccf_certificate_acme_email: ops@example.test
 ccf_certificate_acme_server: production # set staging only with staging CA roots
 ccf_certificate_trust_bundle:
   - name: approved-issuer-roots
-    pem_bundle: "{{ lookup('ansible.builtin.file', '/secure/path/approved-ca-bundle.pem') }}"
+    pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/approved-ca-bundle.pem') }}"
 # Supply a reviewed bundle for the chosen issuer and environment.
 # If using another issuer, adjust or remove the ACME settings and bundle.
 # See docs/ccf-resource-provisioning.md.
@@ -36,7 +36,7 @@ ccf_cloud_efs_id: ""
 # For azure, gcp or ccc, replace AWS inputs with ccf_cloud_provider_config.
 # GCP creation also needs ccf_cloud_gcp_service_account_file.
 
-# Opt in to selected operations when using ccf-resource-creation.yml:
+# Opt in to selected operations when using configure-ccf-credentials-and-profiles.yml:
 # ccf_resources_manage_cloud: true
 # ccf_resources_manage_robot: true
 # ccf_resources_manage_access: true

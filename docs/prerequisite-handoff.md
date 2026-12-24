@@ -4,7 +4,7 @@ This opt-in path produces deployer inputs before prerequisites exist and then
 imports the deployed network into a CCF cloud credential. It never runs
 Terraform, installs CCF, or changes the existing-infrastructure workflow. CCF
 must be installed and reachable, with the required domain-admin bootstrap
-credentials, **after** prerequisites and before `awc-provision.yml`.
+credentials, **after** prerequisites and before `deploy-ccf-cluster-and-install-awc-app.yml`.
 Cloud APIs are not queried by this handoff.
 
 For the AWS E2E reference, the sequence is approved prerequisites, separately
@@ -23,15 +23,15 @@ variables under `awc`. Shared identity, region and network fields are derived
 into the deployer variables; conflicting or unknown root variables are rejected.
 Set `create_vpc` or `create_vnet` explicitly. The examples show only some inputs;
 `awc` must also contain the ordinary inputs required by
-`playbooks/awc-provision.yml`, including installation, DNS, certificate,
+`playbooks/deploy-ccf-cluster-and-install-awc-app.yml`, including installation, DNS, certificate,
 cluster and robot settings. CCF connection settings remain in `AWC_ENV_FILE`.
 See `config/awc-provision.example.yml` and the CCF resource guide.
 
 For AWS, set `EXTERNAL_CIDRS` in your private `awc.env` to the common
 comma-separated list of restricted ingress CIDRs. The example defaults to the
 provided Cloudera VPN egress addresses; replace them if your operators use
-different sources. Pass `--ingress-env-file
-/secure/awc.env` to the handoff commands, or set `AWC_ENV_FILE` to that path.
+different sources. Pass the absolute path to `.artifacts/coepse/awc.env` under
+the repository to the handoff commands, or set `AWC_ENV_FILE` to that path.
 The handoff copies it to `bastion_ssh_allowed_cidrs`. An optional
 `BASTION_SSH_ALLOWED_CIDRS` can narrow that list, but cannot include sources
 outside it. Conflicting YAML values and world-open CIDRs are rejected.
@@ -76,11 +76,11 @@ endpoint and all existing ingress before applying:
 ```sh
 # Omit --enable-http-ingress to prepare the default with no port 80 rule.
 python3 scripts/prepare-aws-acme-http-ingress.py \
-  --ingress-env-file /secure/awc.env --security-group-id sg-0123456789abcdef0 \
-  --destination /secure/acme-http.tfvars.json --enable-http-ingress
+  --ingress-env-file "$PWD/.artifacts/coepse/awc.env" --security-group-id sg-0123456789abcdef0 \
+  --destination "$PWD/.artifacts/coepse/acme-http.tfvars.json" --enable-http-ingress
 terraform -chdir=terraform/aws-acme-http-ingress init
 terraform -chdir=terraform/aws-acme-http-ingress plan \
-  -var-file=/secure/acme-http.tfvars.json -out=/secure/acme-http.tfplan
+  -var-file="$PWD/.artifacts/coepse/acme-http.tfvars.json" -out="$PWD/.artifacts/coepse/acme-http.tfplan"
 ```
 
 Review the saved plan and state identity before any authorized apply. Existing
@@ -156,8 +156,8 @@ terraform:
 awc:
   awc_deployment_method: helm
   # Choose exactly one of these protected credential sources:
-  ccf_cloud_gcp_service_account_json: "{{ (lookup('ansible.builtin.file', '/secure/gcp-bundle.json') | from_json).credential.private_key_json }}"
-  # ccf_cloud_gcp_service_account_file: /secure/path/service-account.json
+  ccf_cloud_gcp_service_account_json: "{{ (lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/gcp-bundle.json') | from_json).credential.private_key_json }}"
+  # ccf_cloud_gcp_service_account_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/service-account.json"
   # Include the remaining AWC settings here.
 ```
 
@@ -213,12 +213,17 @@ workflow; this adapter cannot consume a second deployer's DNS output.
 ## Plan, approval and handoff
 
 With Python, PyYAML (provided by Ansible), and a reviewed checkout of the matching
-deployer, generate a private input file before planning:
+deployer, run this from the automation repository root and keep `AUTOMATION_ROOT`
+set when changing to the deployer directory:
 
 ```bash
-python3 /path/to/cldr-awc-automation/scripts/prepare-prerequisite-handoff.py \
-  --stage terraform --environment /secure/environment.yml \
-  --ingress-env-file /secure/awc.env --destination /secure/prereqs.tfvars.json
+export AUTOMATION_ROOT="$PWD"
+umask 077
+mkdir -p "$AUTOMATION_ROOT/.artifacts/coepse"
+python3 "$AUTOMATION_ROOT/scripts/prepare-prerequisite-handoff.py" \
+  --stage terraform --environment "$AUTOMATION_ROOT/.artifacts/coepse/environment.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --destination "$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfvars.json"
 ```
 
 In the intended deployer root, initialize the intended backend and select and
@@ -230,16 +235,16 @@ adapter sets `enable_hosted_ccf_registration` to false: CCF comes later.
 Create a saved plan and inspect it securely, for example:
 
 ```bash
-terraform plan -var-file=/secure/prereqs.tfvars.json -out=/secure/prereqs.tfplan
-terraform show /secure/prereqs.tfplan
-terraform show -json /secure/prereqs.tfplan | python3 /path/to/cldr-awc-automation/scripts/check-terraform-plan.py -
+terraform plan -var-file="$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfvars.json" -out="$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfplan"
+terraform show "$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfplan"
+terraform show -json "$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfplan" | python3 "$AUTOMATION_ROOT/scripts/check-terraform-plan.py" -
 ```
 
 Only after explicit approval, apply that **exact** saved plan using the same
 backend, workspace, credentials and reviewed deployer revision:
 
 ```bash
-terraform apply /secure/prereqs.tfplan
+terraform apply "$AUTOMATION_ROOT/.artifacts/coepse/prereqs.tfplan"
 ```
 
 The adapter never performs this apply. The plan check covers only its supported
@@ -256,8 +261,9 @@ From the same deployer root, backend and workspace, run:
 
 ```bash
 set -o pipefail
-terraform output -json | python3 /path/to/cldr-awc-automation/scripts/prepare-prerequisite-handoff.py \
-  --environment /secure/environment.yml --destination /secure/new-awc-vars.json \
+terraform output -json | python3 "$AUTOMATION_ROOT/scripts/prepare-prerequisite-handoff.py" \
+  --environment "$AUTOMATION_ROOT/.artifacts/coepse/environment.yml" \
+  --destination "$AUTOMATION_ROOT/.artifacts/coepse/new-awc-vars.json" \
   --verified-aws-vpc-id vpc-VERIFIED --confirm-aws-state-identity
 ```
 
@@ -273,8 +279,8 @@ leave a partial file requiring explicit cleanup. It combines `awc`
 with the selected, validated non-secret outputs and the cloud credential
 settings, with import mode and `awc_cloud_credential_action: ensure`. Generated
 fields cannot also be supplied under `awc`. Inspect the file securely, then
-run the existing `playbooks/awc-provision.yml` with
-`ansible-playbook -i inventory/hosts.yml playbooks/awc-provision.yml -e @/secure/new-awc-vars.json`
+run the existing `playbooks/deploy-ccf-cluster-and-install-awc-app.yml` with
+`ansible-playbook -i inventory/hosts.yml playbooks/deploy-ccf-cluster-and-install-awc-app.yml -e @"$AUTOMATION_ROOT/.artifacts/coepse/new-awc-vars.json"`
 from this repository. Domain-admin bootstrap and the ordinary CCF and AWC
 credentials and settings are still required. This creates or reuses a CCF
 cloud credential referencing the prerequisites, not the network resources.

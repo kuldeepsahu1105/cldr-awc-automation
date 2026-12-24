@@ -1,6 +1,6 @@
 ---
-# Run: ansible-playbook playbooks/awc-install-catalog.yml -e @/secure/path/awc-catalog.yml
-# Copy outside the repository and encrypt credentials using Ansible Vault.
+# Run: ansible-playbook playbooks/install-awc-app-with-ccf-catalog.yml -e @"$PWD/.artifacts/coepse/awc-catalog.yml"
+# Copy to the git-ignored .artifacts directory and encrypt credentials using Ansible Vault.
 # Configure CCF authentication, organization, repository name and catalog name
 # separately in AWC_ENV_FILE (see config/awc.env.example).
 # Requires kubernetes.core, its Python Kubernetes client, dig and curl.
@@ -12,7 +12,7 @@
 # CCF, chart registry and release API lookups use controller DNS independently.
 awc_catalog_internal_dns_resolver: ''
 awc_catalog_mode: stable
-awc_catalog_kubeconfig: /secure/path/kubeconfig
+awc_catalog_kubeconfig: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"
 awc_catalog_project: example-awc
 awc_catalog_account_name: example
 # A same-run awc_ccf_robot_credentials mapping, when supplied by the AWC

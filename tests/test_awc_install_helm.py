@@ -74,7 +74,7 @@ class HelmInstallTest(unittest.TestCase):
             lookup = path / "lookup"
             lookup.mkdir()
             (lookup / "awc_mock_dns.py").write_text(MOCK_LOOKUP)
-            playbook = (ROOT / "playbooks/awc-install-helm.yml").read_text()
+            playbook = (ROOT / "playbooks/install-awc-app-with-helm.yml").read_text()
             replacements = {
                 "cldr.automation.ccf_project:": "project",
                 "kubernetes.core.k8s:": "k8s",

@@ -73,7 +73,7 @@ class AwcTeardownTest(unittest.TestCase):
             path = Path(directory)
             (path / "tasks").mkdir()
             (path / "library").mkdir()
-            text = (ROOT / "playbooks/awc-teardown.yml").read_text()
+            text = (ROOT / "playbooks/remove-catalog-managed-awc-project.yml").read_text()
             for name, kind in (("ccf_project_nodes_delete", "nodes"), ("ccf_project_app", "app"),
                                ("ccf_project", "project")):
                 text = text.replace("cldr.automation." + name + ":", "awc_mock_" + kind + ":")

@@ -46,7 +46,7 @@ class SharedServicesValidationTest(unittest.TestCase):
         return self.run_playbook(playbook, group, variables)
 
     def test_nfs_requires_explicit_safe_clients(self):
-        valid = self.run_validation("shared-nfs.yml", "nfs_grp",
+        valid = self.run_validation("configure-shared-nfs.yml", "nfs_grp",
                                     {"shared_nfs_clients": ["10.0.0.0/24"]})
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
         for variables in ({}, {"shared_nfs_clients": ["10.0.0.0/24(rw)"]},
@@ -54,7 +54,7 @@ class SharedServicesValidationTest(unittest.TestCase):
                           {"shared_nfs_clients": ["10.0.0.0/24"], "shared_nfs_path": "/srv/unsafe\n"},
                           {"shared_nfs_clients": ["10.0.0.0/24"], "shared_nfs_subdirectories": "invalid"},
                           {"shared_nfs_clients": ["not-a-network"]}):
-            result = self.run_validation("shared-nfs.yml", "nfs_grp", variables)
+            result = self.run_validation("configure-shared-nfs.yml", "nfs_grp", variables)
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_identity_validation_and_separate_host_mode(self):
@@ -68,16 +68,16 @@ class SharedServicesValidationTest(unittest.TestCase):
             "shared_keycloak_realm": "awc",
             "shared_awc_domain": "awc.example.com",
         }
-        valid = self.run_validation("shared-identity.yml", "idp_grp", values.copy())
+        valid = self.run_validation("configure-shared-identity.yml", "idp_grp", values.copy())
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
         invalid = self.run_validation(
-            "shared-identity.yml", "idp_grp",
+            "configure-shared-identity.yml", "idp_grp",
             {**values, "shared_keycloak_ldap_enabled": True},
         )
         self.assertNotEqual(invalid.returncode, 0, invalid.stdout + invalid.stderr)
         self.assertNotIn("secret-value", invalid.stdout + invalid.stderr)
         public = self.run_validation(
-            "shared-identity.yml", "idp_grp",
+            "configure-shared-identity.yml", "idp_grp",
             {**values, "shared_identity_bind_address": "0.0.0.0"},
         )
         self.assertEqual(public.returncode, 0, public.stdout + public.stderr)
@@ -91,7 +91,7 @@ class SharedServicesValidationTest(unittest.TestCase):
             "shared_keycloak_admin_password": "secret-value", "shared_keycloak_realm": "awc",
             "shared_awc_domain": "awc.example.com", "shared_keycloak_ldap_enabled": True,
         }
-        valid = self.run_validation("shared-identity.yml", "idp_grp", values)
+        valid = self.run_validation("configure-shared-identity.yml", "idp_grp", values)
         self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
 
     def test_shared_deployment_preflight_requires_separate_serialized_project(self):
@@ -293,7 +293,7 @@ class SharedServicesValidationTest(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                source = (ROOT / "playbooks/shared-identity.yml").read_text()
+                source = (ROOT / "playbooks/configure-shared-identity.yml").read_text()
                 selected = source[source.index("    - name: Ensure Keycloak LDAP federation"):]
                 fixture = path / "mapper.yml"
                 fixture.write_text(

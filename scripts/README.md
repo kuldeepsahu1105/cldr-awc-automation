@@ -8,7 +8,7 @@ without creating a key:
 
 ```sh
 python3 scripts/awc_service_oauth.py info \
-  --console-url https://console.example.test --ca-file /path/to/console-ca.pem
+  --console-url https://console.example.test --ca-file "$PWD/.artifacts/coepse/secrets/console-ca.pem"
 ```
 
 For client artifacts, configure `AWC_API_URL`, `AWC_ADMIN_USERNAME` and
@@ -18,12 +18,12 @@ Console certificate is not trusted by the system. The file must have mode
 0600. Set `--broker-ca-file` if the broker uses a different CA.
 
 ```sh
-python3 scripts/awc_service_oauth.py kafka --env-file /secure/awc.env \
-  --broker broker.example.test:8443 --output-dir /secure/kafka
-python3 scripts/awc_service_oauth.py nifi --env-file /secure/awc.env \
-  --broker broker.example.test:8443 --output-dir /secure/nifi
-python3 scripts/awc_service_oauth.py ssb --env-file /secure/awc.env \
-  --broker broker.example.test:8443 --output-dir /secure/ssb
+python3 scripts/awc_service_oauth.py kafka --env-file "$PWD/.artifacts/coepse/awc.env" \
+  --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/kafka"
+python3 scripts/awc_service_oauth.py nifi --env-file "$PWD/.artifacts/coepse/awc.env" \
+  --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/nifi"
+python3 scripts/awc_service_oauth.py ssb --env-file "$PWD/.artifacts/coepse/awc.env" \
+  --broker broker.example.test:8443 --output-dir "$PWD/.artifacts/coepse/secrets/ssb"
 ```
 
 Each client command writes sensitive artifacts and the created access key into
@@ -75,13 +75,14 @@ default. Deny rules, disabled GCP rules and egress rules are not restricted.
 The destroy-plan check applies the same ingress checks to resources that
 remain after the destroy, not to rules being deleted.
 
-For an external infrastructure deployer, use this repository's checker on
-the exact saved plan before applying it, for example in Bash:
+For an external infrastructure deployer, save `AUTOMATION_ROOT="$PWD"` from
+this repository before changing to the deployer directory. Use this repository's
+checker on the exact saved plan before applying it, for example in Bash:
 
 ```sh
 set -o pipefail
 terraform plan -input=false -out=reviewed.tfplan
-terraform show -json reviewed.tfplan | python3 /path/to/cldr-awc-automation/scripts/check-terraform-plan.py -
+terraform show -json reviewed.tfplan | python3 "$AUTOMATION_ROOT/scripts/check-terraform-plan.py" -
 # Review the full plan and obtain approval before applying reviewed.tfplan.
 ```
 
@@ -99,7 +100,7 @@ account, workspace, resource ownership, outputs, or policy permissions. Review
 the complete plan separately. Terraform plan files and JSON may contain secrets;
 restrict access and avoid saving JSON where others can read it.
 
-`python3 scripts/inspect-teardown-stage.py --home /absolute/home` checks the
+`python3 scripts/inspect-teardown-stage.py --home "$PWD/.artifacts/coepse"` checks the
 reference install, CSK, CCF and checkpoint markers without reading file
 contents. It reports `blocked-missing-uninstaller` and exits nonzero when
 markers exist but the uninstall script is missing. No markers is **not** proof
@@ -124,11 +125,11 @@ validate current remote state, or protect untagged resources. Review those
 independently and apply only the exact saved plan through your normal approval
 process. Treat the allowlist and saved plan as sensitive.
 
-`python3 scripts/collect-artifacts.py --destination /secure/artifacts --target
+`python3 scripts/collect-artifacts.py --destination "$PWD/.artifacts/coepse/collected" --target
 ENVIRONMENT --file
-kubeconfig=/path/to/config --file urls=/path/to/urls` copies only the named,
+kubeconfig="$PWD/.artifacts/coepse/kubeconfigs/awc.yaml" --file urls="$PWD/.artifacts/coepse/urls"` copies only the named,
 nonempty regular files into the new mode-0700 directory
-`/secure/artifacts/ENVIRONMENT` with mode-0600 files. The absolute destination
+`.artifacts/coepse/collected/ENVIRONMENT` with mode-0600 files. The absolute destination
 root must already exist and must not itself be a symlink. The environment
 identifier must be explicit, and existing target directories are never reused
 or overwritten. This works for
@@ -138,7 +139,7 @@ directory; inspect and remove it explicitly before retrying. Never publish
 kubeconfigs, keys or secret-bearing logs.
 
 `python3 scripts/fetch-ssh-artifacts.py --host bastion.example.test --user
-operator --destination /secure/ssh-artifacts --target ENVIRONMENT --file
+operator --destination "$PWD/.artifacts/coepse/ssh-artifacts" --target ENVIRONMENT --file
 kubeconfig=/absolute/remote/path`
 fetches only explicit files over SSH. Verify the SSH host key in `known_hosts`
 first; authentication uses the operator's SSH configuration/agent without
@@ -150,7 +151,7 @@ still required. Failures can leave a partial private directory. No artifact
 contents or SSH stderr are printed. SSM/S3 transport is not supported.
 
 `python3 scripts/fetch-ssm-artifacts.py --region REGION --account ACCOUNT_ID
---instance-id INSTANCE --bucket BUCKET --destination /secure/ssm-artifacts
+--instance-id INSTANCE --bucket BUCKET --destination "$PWD/.artifacts/coepse/ssm-artifacts"
 --target ENVIRONMENT --file kubeconfig=/absolute/remote/path
 --acknowledge-s3-staging` transfers explicitly selected files through SSM and
 S3. It verifies the operator account and bucket owner, requires bucket
@@ -176,7 +177,7 @@ KMS-only encryption are not supported.
 
 `kubectl -n ace-hub-system get secret CLUSTER-kubeconfig -o json | python3
 scripts/extract-workload-kubeconfig.py --cluster CLUSTER --remote-cluster
-remote-cluster.json --destination /secure/kubeconfigs --target ENVIRONMENT`
+remote-cluster.json --destination "$PWD/.artifacts/coepse/kubeconfigs" --target ENVIRONMENT`
 validates RemoteCluster and Secret identity labels, then writes the decoded
 kubeconfig to `ENVIRONMENT/CLUSTER-kubeconfig` in a new mode-0700 directory
 with a mode-0600 file. The absolute destination root must already exist.

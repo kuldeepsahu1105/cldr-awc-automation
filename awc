@@ -7,14 +7,17 @@ env_file="${AWC_ENV_FILE:-"$root/config/awc.env"}"
 usage() {
   cat <<'EOF'
 Usage:
-  ./awc provision --method METHOD --vars FILE      METHOD is catalog or helm
-  ./awc install --vars FILE                    Install or upgrade AWC with Helm
-  ./awc helm install --vars FILE               Install or upgrade AWC with Helm
-  ./awc deploy [--vars FILE ...]               Create or reuse an AWC marketplace data service
-  ./awc list                                   List data-service deployments
-  ./awc services                               List data-service deployments
-  ./awc storage --vars FILE                    Register or resume the configured AWC storage service
-  ./awc roles --vars FILE                      Inventory or apply deployment role memberships
+  ./awc configure-ccf-prerequisites-for-awc --config FILE  Configure CCF credentials and profiles for AWC
+  ./awc deploy-ccf-cluster --config FILE           Create or reuse the AWC project and cluster
+  ./awc install-awc-app --config FILE              Install AWC via Helm or CCF catalog
+  ./awc install-from-ccf --config FILE             Deploy the cluster and install AWC
+  ./awc deploy-data-service --config FILE          Deploy a data service on existing AWC
+  ./awc install-with-vars --method METHOD --vars FILE
+  ./awc install-awc-with-helm --vars FILE     Install or upgrade AWC with Helm
+  ./awc deploy-data-service-with-vars [--vars FILE ...]  Deploy using separate variables files
+  ./awc list-data-services                    List AWC data-service deployments
+  ./awc register-storage-service --vars FILE  Register or resume AWC platform storage
+  ./awc reconcile-data-service-roles --vars FILE  Inventory or apply deployment role memberships
 
 Configure AWC_API_URL and either AWC_TOKEN, AWC_CLIENT_ID/AWC_CLIENT_SECRET, or
 AWC_ADMIN_USERNAME/AWC_ADMIN_PASSWORD in config/awc.env. Set AWC_API_VERSION to
@@ -28,10 +31,41 @@ OAuth artifacts: python3 scripts/awc_service_oauth.py --help
 EOF
 }
 
+if [[ "${1:-}" == install-with-vars ]]; then
+  shift
+  set -- provision "$@"
+fi
+case "${1:-}" in
+  install-awc-with-helm) set -- install "${@:2}" ;;
+  deploy-data-service-with-vars) set -- deploy "${@:2}" ;;
+  list-data-services) set -- list "${@:2}" ;;
+  register-storage-service) set -- storage "${@:2}" ;;
+  reconcile-data-service-roles) set -- roles "${@:2}" ;;
+esac
+
 case "${1:-}" in
   ''|-h|--help|help)
     [[ $# -le 1 ]] || { usage >&2; exit 2; }
     usage ;;
+  configure-ccf-prerequisites-for-awc|deploy-ccf-cluster|install-awc-app|install-from-ccf|deploy-data-service)
+    case "$1" in
+      configure-ccf-prerequisites-for-awc) stage=resources ;;
+      deploy-ccf-cluster) stage=cluster ;;
+      install-awc-app) stage=install-existing ;;
+      install-from-ccf) stage=install ;;
+      deploy-data-service) stage=data-service ;;
+    esac
+    shift
+    if [[ $# -eq 0 ]]; then
+      config="$env_file"
+    elif [[ $# -eq 2 && "$1" == --config ]]; then
+      config="$2"
+    else
+      echo "Use --config FILE to select one private .env or YAML input." >&2
+      exit 2
+    fi
+    exec python3 "$root/scripts/install-awc.py" --stage "$stage" --config "$config"
+    ;;
   helm|install)
     if [[ "$1" == helm ]]; then
       shift
@@ -57,7 +91,7 @@ case "${1:-}" in
     done
     [[ $vars_count -gt 0 ]] || { echo "Helm install requires --vars FILE." >&2; exit 2; }
     ANSIBLE_CONFIG="$root/ansible.cfg" \
-      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-install-helm.yml" "${ansible_args[@]}"
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/install-awc-app-with-helm.yml" "${ansible_args[@]}"
     ;;
   provision)
     shift
@@ -85,7 +119,7 @@ case "${1:-}" in
     [[ -n "$vars_file" ]] || { echo "Provision requires --vars FILE." >&2; exit 2; }
     python3 -c 'import os, stat, sys; p = os.lstat(sys.argv[1]); ok = stat.S_ISREG(p.st_mode) and not (p.st_mode & 0o077); sys.exit(0 if ok else "variable file must be a regular owner-only file (mode 0600); no symlinks")' "$vars_file" || exit 2
     ANSIBLE_CONFIG="$root/ansible.cfg" \
-      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-provision.yml" \
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/deploy-ccf-cluster-and-install-awc-app.yml" \
         -e "@$vars_file" -e "awc_deployment_method=$method"
     ;;
   deploy|list|services)
@@ -117,7 +151,7 @@ case "${1:-}" in
       operation_args=(-e awc_deployment_action=list)
     fi
     AWC_ENV_FILE="$config_path" ANSIBLE_CONFIG="$root/ansible.cfg" \
-      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/awc-data-service.yml" "${operation_args[@]}" "${ansible_args[@]}"
+      exec ansible-playbook -i "$root/inventory/hosts.yml" "$root/playbooks/manage-awc-data-service-deployment.yml" "${operation_args[@]}" "${ansible_args[@]}"
     ;;
   storage|roles)
     operation="$1"

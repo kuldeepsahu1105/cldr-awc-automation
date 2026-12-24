@@ -12,11 +12,11 @@ class PrerequisiteChainTest(unittest.TestCase):
     def test_ccf_install_blocks_unverified_ingress_before_other_steps(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            (path / "awc-provision-from-prerequisites.yml").write_text(
-                (ROOT / "playbooks/awc-provision-from-prerequisites.yml").read_text())
+            (path / "install-ccf-and-awc-from-prerequisites.yml").write_text(
+                (ROOT / "playbooks/install-ccf-and-awc-from-prerequisites.yml").read_text())
             output = path / "calls"
-            for name, label in (("ccf-installer-prerequisites.yml", "preflight"),
-                                ("ccf-installer.yml", "ccf"), ("awc-provision.yml", "awc")):
+            for name, label in (("check-ccf-installer-prerequisites.yml", "preflight"),
+                                ("run-ccf-installer.yml", "ccf"), ("deploy-ccf-cluster-and-install-awc-app.yml", "awc")):
                 check = ("    - ansible.builtin.assert:\n        that: [ccf_operation == 'apply']\n"
                          if label == "ccf" else "")
                 (path / name).write_text(
@@ -24,7 +24,7 @@ class PrerequisiteChainTest(unittest.TestCase):
                     + check +
                     "    - ansible.builtin.lineinfile:\n"
                     f"        path: '{output}'\n        create: true\n        line: '{label}'\n")
-            command = ["ansible-playbook", "-i", "localhost,", str(path / "awc-provision-from-prerequisites.yml")]
+            command = ["ansible-playbook", "-i", "localhost,", str(path / "install-ccf-and-awc-from-prerequisites.yml")]
             env = {**os.environ, "ANSIBLE_LOCAL_TEMP": str(path / "ansible-tmp")}
 
             def run(*options):

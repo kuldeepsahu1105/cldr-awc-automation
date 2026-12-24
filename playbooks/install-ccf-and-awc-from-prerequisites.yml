@@ -18,14 +18,14 @@
       when: awc_install_ccf | default(false) | bool
 
 - name: Check CCF installation prerequisites
-  ansible.builtin.import_playbook: ccf-installer-prerequisites.yml
+  ansible.builtin.import_playbook: check-ccf-installer-prerequisites.yml
   when: awc_install_ccf | default(false) | bool
 
 - name: Install CCF using the supplied bootstrap configuration
-  ansible.builtin.import_playbook: ccf-installer.yml
+  ansible.builtin.import_playbook: run-ccf-installer.yml
   vars:
     ccf_operation: apply
   when: awc_install_ccf | default(false) | bool
 
 - name: Provision CCF resources and AWC
-  ansible.builtin.import_playbook: awc-provision.yml
+  ansible.builtin.import_playbook: deploy-ccf-cluster-and-install-awc-app.yml

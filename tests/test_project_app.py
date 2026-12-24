@@ -124,7 +124,7 @@ class ProjectApplicationWorkflowTest(unittest.TestCase):
                     return run("ansible", "localhost", "-i", "localhost,", "-c", "local",
                                "-m", "cldr.automation.ccf_project_app", "-a", json.dumps(params))
 
-                installed = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/ccf-project-app.yml")
+                installed = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-ccf-project-application.yml")
                 self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
                 self.assertEqual(state["writes"][0][0], "/api/v1/projectapp/install")
                 self.assertEqual(state["writes"][0][1]["projectId"], 42)

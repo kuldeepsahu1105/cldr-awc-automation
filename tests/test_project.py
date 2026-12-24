@@ -121,7 +121,7 @@ class ProjectWorkflowTest(unittest.TestCase):
                 def run(direct=False, variables=None):
                     return subprocess.run(
                         (["ansible-playbook", "-i", "inventory/hosts.yml",
-                          "playbooks/ccf-project.yml"] + (["-e", json.dumps(variables)] if variables else []) if direct
+                          "playbooks/manage-ccf-project.yml"] + (["-e", json.dumps(variables)] if variables else []) if direct
                          else ["bash", "ccf", "ensure-project"]),
                         cwd=ROOT, env=env, text=True, capture_output=True,
                     )
@@ -391,6 +391,10 @@ class ProjectSelectorTest(unittest.TestCase):
 
                 ids = {"cloud_credential_id": 11, "access_profile_id": 13,
                        "dns_credential_id": dns_credential["id"], "certificate_profile_id": certificate_profile_id}
+                ok, result = run(action="inspect", **ids)
+                self.assertFalse(ok)
+                self.assertIn("does not exist", result["msg"])
+                self.assertEqual(state["writes"], [])
                 for bad, message in (
                     ({"cloud_credential_id": 99}, "Cloud credential ID"),
                     ({"cloud_credential_name": "cloud", "cloud_credential_id": 12}, "name and ID do not match"),
@@ -422,6 +426,13 @@ class ProjectSelectorTest(unittest.TestCase):
                 ok, result = run(**ids)
                 self.assertTrue(ok, result)
                 self.assertFalse(result["changed"])
+                ok, result = run(action="inspect", **ids)
+                self.assertTrue(ok, result)
+                self.assertFalse(result["changed"])
+                ok, result = run(action="inspect", monitoring=False, **ids)
+                self.assertFalse(ok)
+                self.assertIn("monitoring does not match", result["msg"])
+                self.assertEqual(len(state["writes"]), 1)
                 ok, result = run(**ids, cloud_credential_name="cloud", access_profile_name="access")
                 self.assertTrue(ok, result)
                 self.assertFalse(result["changed"])

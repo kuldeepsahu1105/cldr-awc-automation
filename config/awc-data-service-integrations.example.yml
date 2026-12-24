@@ -4,7 +4,7 @@
 #   ansible-playbook -i inventory/hosts.yml playbooks/connect-awc-vault.yml -e @private.yml
 #   ansible-playbook -i inventory/hosts.yml playbooks/register-awc-storage-service.yml -e @private.yml
 #   ansible-playbook -i inventory/hosts.yml playbooks/reconcile-awc-deployment-roles.yml -e @private.yml
-# By default `./awc deploy --vars private.yml` verifies an existing Vault canary.
+# By default `./awc deploy-data-service-with-vars --vars private.yml` verifies an existing Vault canary.
 # To connect Vault as part of deployment, explicitly opt in below; the playbook
 # validates the release, IdP, role policy, storage inputs and deployment first.
 awc_api_url: https://console.example.com
@@ -14,14 +14,14 @@ awc_token: "{{ vault_awc_token }}"
 # awc_client_secret: "{{ vault_awc_client_secret }}"
 # awc_admin_username: "{{ vault_awc_admin_username }}"
 # awc_admin_password: "{{ vault_awc_admin_password }}"
-# awc_ca_path: /path/to/awc-ca.pem
+# awc_ca_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/awc-ca.pem"
 
 # Existing AWC cluster and release to inspect; no CCF project is created.
-awc_workload_identity_kubeconfig_path: /secure/path/awc-kubeconfig
-awc_workload_identity_release_name: anywhere-cloud
+awc_workload_identity_kubeconfig_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"
+awc_workload_identity_release_name: coepse-awc
 awc_workload_identity_namespace: awc-core
 # Read-only verification uses the already-owned reference canary and an exact IdP search.
-awc_vault_test_secret_prefix: team
+awc_vault_test_secret_prefix: coepse
 awc_identity_probe_member: admins
 awc_identity_probe_type: group
 
@@ -31,7 +31,7 @@ awc_identity_probe_type: group
 # Initial connection can replace an existing backend: inspect AWC first and explicitly
 # set awc_vault_initial_connect to true only for the intended first connection.
 # Do not delete the journal to retry an uncertain request.
-# awc_vault_journal_path: /secure/awc/vault-connection.json
+# awc_vault_journal_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/vault-connection.json"
 # awc_vault_manage: false
 # awc_vault_initial_connect: false
 # awc_vault_backend:
@@ -53,7 +53,7 @@ awc_identity_probe_type: group
 # This AWC platform storage registration can be reused across cloud providers
 # and on-prem workloads; do not bind it to a workload infrastructure provider.
 awc_storage_service:
-  name: team-storage
+  name: coepse-storage
   endpoint: https://s3.example.com
   region: us-east-1
   access_key: "{{ vault_storage_access_key }}"

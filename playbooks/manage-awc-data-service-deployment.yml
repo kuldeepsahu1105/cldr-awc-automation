@@ -9,6 +9,25 @@
           - awc_deployment_action | default('ensure') in ['ensure', 'list']
         fail_msg: Data-service action must be ensure or list.
 
+    - name: Inspect the hub kubeconfig needed for workload collection
+      ansible.builtin.stat:
+        path: "{{ awc_workload_identity_kubeconfig_path | default(ccf_awc_kubeconfig_path | default('')) }}"
+        follow: false
+      register: awc_collection_hub
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_collect_workload_kubeconfigs | default(false) | bool
+
+    - name: Require the hub kubeconfig before deployment
+      ansible.builtin.assert:
+        that:
+          - awc_collection_hub.stat.isreg | default(false)
+          - not (awc_collection_hub.stat.islnk | default(false))
+        fail_msg: Supply an existing regular AWC hub kubeconfig before deploying and collecting workload kubeconfigs.
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_collect_workload_kubeconfigs | default(false) | bool
+
     - name: Read environment file without executing it
       ansible.builtin.command:
         argv:
@@ -402,3 +421,21 @@
       ansible.builtin.debug:
         var: awc_role_result.deployment_role_inventory
       when: awc_role_result is defined and awc_role_result.deployment_role_inventory is defined
+
+    - name: Store AWC workload kubeconfigs
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/collect-awc-kubeconfigs.py"
+          - --hub
+          - "{{ awc_workload_identity_kubeconfig_path | default(ccf_awc_kubeconfig_path | default('')) }}"
+          - --console
+          - "{{ awc_settings.api_url }}"
+          - --root
+          - "{{ awc_data_service_kubeconfig_dir | default(lookup('env', 'HOME') ~ '/.local/share/cldr-awc-automation/kubeconfigs') }}"
+      register: awc_workload_kubeconfig_collection
+      changed_when: "'Created workload kubeconfig:' in awc_workload_kubeconfig_collection.stdout"
+      when:
+        - awc_deployment_action | default('ensure') == 'ensure'
+        - awc_collect_workload_kubeconfigs | default(false) | bool
+        - not ansible_check_mode

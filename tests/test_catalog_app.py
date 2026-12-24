@@ -116,7 +116,7 @@ class CatalogApplicationWorkflowTest(unittest.TestCase):
                 def run(*args):
                     return subprocess.run(args, cwd=ROOT, env=env, text=True, capture_output=True)
 
-                created = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/ccf-catalog-app.yml")
+                created = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-ccf-catalog-application.yml")
                 self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
                 self.assertEqual(state["writes"], [("create", {
                     "repoName": "awc-charts", "packageName": "anywhere-cloud", "catalogId": 9,

@@ -73,7 +73,7 @@ credentials and the independently selected Flux URL/tag are always required.
 that other installer-created ingress is safe, especially with a custom
 Terraform variables file.
 Alternatively, put the common restricted `EXTERNAL_CIDRS` in a private
-`awc.env` and pass `--ingress-env-file /secure/awc.env` to both the bootstrap
+`awc.env` under `.artifacts/coepse/` and pass its absolute path to both the bootstrap
 renderer and input-staging command below, or set `AWC_ENV_FILE` to that path.
 An optional `INFRA_KUBERNETES_ACCESS_HOSTS` can narrow the common list, but
 cannot include sources outside it. Conflicting YAML values and world-open
@@ -111,15 +111,19 @@ provider or custom setting that they would misrepresent.
 After separately reviewing and applying Terraform, verify the AWS account,
 region, state, VPC, selected subnet membership and AZ. Then pipe that same
 state's outputs to a **new** file inside the protected config directory.
-Use a unique, stable environment ID as the final config directory name, such
-as `/secure/ccf-envs/demo`, and create the directory privately first:
+From this repository root, save its absolute path before changing to the
+Terraform deployer directory. Use a unique, stable environment ID as the final
+config directory name, and create it privately:
 
 ```sh
-mkdir -m 700 /secure/ccf-envs/demo
-terraform output -json | python3 scripts/prepare-aws-ccf-bootstrap.py \
-  --environment /secure/shared-environment.yml \
-  --ingress-env-file /secure/awc.env \
-  --destination /secure/ccf-envs/demo/bootstrap.env \
+export AUTOMATION_ROOT="$PWD"
+umask 077
+mkdir -p "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse"
+# Change to the reviewed Terraform deployer directory before running:
+terraform output -json | python3 "$AUTOMATION_ROOT/scripts/prepare-aws-ccf-bootstrap.py" \
+  --environment "$AUTOMATION_ROOT/.artifacts/coepse/shared-environment.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --destination "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse/bootstrap.env" \
   --verified-aws-vpc-id vpc-REPLACE \
   --confirm-aws-state-identity
 ```
@@ -128,13 +132,13 @@ Optionally stage the AWS prerequisite deployer's IAM CSV, an existing matching
 unencrypted SSH keypair, and the signed license in that same directory:
 
 ```sh
-terraform output -json | python3 scripts/stage-aws-ccf-inputs.py \
-  --environment /secure/shared-environment.yml \
-  --ingress-env-file /secure/awc.env \
-  --environment-id demo --config-dir /secure/ccf-envs/demo \
-  --iam-csv /secure/demo-iam-credentials.csv \
-  --ssh-private-key /secure/demo-ssh-key --ssh-public-key /secure/demo-ssh-key.pub \
-  --license-file /secure/license.txt --license-sha256 "$CCF_LICENSE_SHA256" \
+terraform output -json | python3 "$AUTOMATION_ROOT/scripts/stage-aws-ccf-inputs.py" \
+  --environment "$AUTOMATION_ROOT/.artifacts/coepse/shared-environment.yml" \
+  --ingress-env-file "$AUTOMATION_ROOT/.artifacts/coepse/awc.env" \
+  --environment-id coepse --config-dir "$AUTOMATION_ROOT/.artifacts/coepse/ccf-envs/coepse" \
+  --iam-csv "$AUTOMATION_ROOT/.artifacts/coepse/secrets/iam-credentials.csv" \
+  --ssh-private-key "$AUTOMATION_ROOT/.artifacts/coepse/secrets/ssh-key" --ssh-public-key "$AUTOMATION_ROOT/.artifacts/coepse/secrets/ssh-key.pub" \
+  --license-file "$AUTOMATION_ROOT/.artifacts/coepse/secrets/license.txt" --license-sha256 "$CCF_LICENSE_SHA256" \
   --verified-aws-vpc-id vpc-REPLACE --confirm-aws-state-identity
 ```
 
@@ -185,7 +189,7 @@ DNS and HTTPS. For explicitly chosen hosts, use the independent read-only
 checks below with the correct kubeconfig and context:
 
 ```sh
-python3 scripts/verify-ccf-ingress.py --kubeconfig /secure/ccf-kubeconfig \
+python3 scripts/verify-ccf-ingress.py --kubeconfig "$PWD/.artifacts/coepse/kubeconfigs/ccf.yaml" \
   --context ccf-context --host app.ccf.example.test --host api.ccf.example.test \
   --issuer-kind ClusterIssuer --issuer-name letsencrypt
 python3 scripts/verify-dns.py app.ccf.example.test api.ccf.example.test
@@ -202,10 +206,10 @@ configuration; the separate HTTPS probe validates TLS using the caller's
 trust store. These checks do not modify the cluster, DNS or certificates.
 
 For bounded retries and workload readiness checks, run the standalone
-`playbooks/ccf-post-install.yml` with explicit targets, for example:
+`playbooks/verify-ccf-post-install.yml` with explicit targets, for example:
 
 ```yaml
-ccf_post_install_kubeconfig: /secure/ccf-kubeconfig
+ccf_post_install_kubeconfig: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/ccf.yaml"
 ccf_post_install_context: ccf-context
 ccf_post_install_hosts: [app.ccf.example.test, api.ccf.example.test]
 ccf_post_install_issuer_name: letsencrypt
@@ -218,7 +222,7 @@ ccf_post_install_retries: 120
 ccf_post_install_delay: 15
 ```
 
-Invoke it with `ansible-playbook playbooks/ccf-post-install.yml -e @your-settings.yml`.
+Invoke it with `ansible-playbook playbooks/verify-ccf-post-install.yml -e @your-settings.yml`.
 Each enabled check has its own retry limit. Workload checks cover Deployments,
 StatefulSets and DaemonSets; all selected workloads must be ready, without
 product-specific readiness waivers. Omitting namespaces selects all namespaces.
@@ -234,7 +238,7 @@ verify the effective IPv4 and IPv6 ingress rules before such changes.
 CCF Kubernetes version registration is a separate, optional operation:
 
 ```sh
-ansible-playbook playbooks/ccf-post-install-kubespray.yml \
+ansible-playbook playbooks/configure-ccf-kubernetes-version.yml \
   -e ccf_kubespray_apply_approved=true
 ```
 
@@ -298,7 +302,7 @@ now fails before installation or AWC provisioning:
 ```yaml
 awc_install_ccf: true
 awc_ccf_apply_approved: true
-ccf_config_dir: /secure/ccf-envs/demo
+ccf_config_dir: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/ccf-envs/coepse"
 ccf_install_image: registry.example.test/ccf-installer:verified-version
 ```
 
@@ -312,10 +316,10 @@ operational information.
 Run the optional chain with the protected variables generated by the handoff:
 
 ```sh
-ansible-playbook -i inventory/hosts.yml playbooks/awc-provision-from-prerequisites.yml \
-  -e @/secure/new-awc-vars.json
+ansible-playbook -i inventory/hosts.yml playbooks/install-ccf-and-awc-from-prerequisites.yml \
+  -e @"$PWD/.artifacts/coepse/new-awc-vars.json"
 ```
 
 Set `awc_install_ccf: false` or omit it to use an already-running CCF; the
-existing `awc-provision.yml` remains independently usable. Terraform is not
+existing `deploy-ccf-cluster-and-install-awc-app.yml` remains independently usable. Terraform is not
 invoked by this chain. No live cloud or CCF deployment is verified.

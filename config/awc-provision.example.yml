@@ -13,12 +13,12 @@ ccf_access_allowed_hosts:
 # Supply the catalog or Helm inputs separately; see awc-catalog.example.yml
 # or awc-helm.example.yml. AWC_ENV_FILE contains the CCF connection settings.
 #
-# awc-bootstrap.yml creates or reuses the robot using domain-admin credentials
+# bootstrap-awc-ccf-credentials.yml creates or reuses the robot using domain-admin credentials
 # and stores its keys in the protected robot store. Cloud credentials are
 # reused by default for any supported provider. Set ensure to create or
 # reuse a supported cloud credential during the admin bootstrap, and select
 # ccf_cloud_provider and its settings as described in the CCF resource guide.
-# awc-provision-resources.yml runs the resource and installation steps using
+# configure-awc-profiles-and-deploy-awc.yml runs the resource and installation steps using
 # the selected authentication. The AWC application itself always needs robot
 # credentials; with admin resource authentication, supply them using Vault,
 # here or through the selected installer example's robot credential settings:
@@ -27,7 +27,7 @@ ccf_access_allowed_hosts:
 #   access_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
 #   secret_key: REPLACE_WITH_VAULT_ENCRYPTED_VALUE
 #
-# awc-provision.yml composes both stages and passes newly created robot
+# deploy-ccf-cluster-and-install-awc-app.yml composes both stages and passes newly created robot
 # credentials in memory. A preconfigured robot pair skips robot creation.
 # With only robot credentials, the cloud credential must already exist.
 #
@@ -47,7 +47,7 @@ ccf_certificate_acme_email: ops@example.test
 ccf_certificate_acme_server: production # set staging only with staging CA roots
 ccf_certificate_trust_bundle:
   - name: approved-issuer-roots
-    pem_bundle: "{{ lookup('ansible.builtin.file', '/secure/path/approved-ca-bundle.pem') }}"
+    pem_bundle: "{{ lookup('ansible.builtin.file', lookup('env', 'PWD') ~ '/.artifacts/coepse/secrets/approved-ca-bundle.pem') }}"
 # If using another issuer, adjust or remove the ACME settings and bundle.
 ccf_project_dns_enabled: true
 ccf_project_cert_trust_enabled: false
@@ -56,4 +56,4 @@ ccf_project_cert_trust_enabled: false
 ccf_cluster_master_flavor: example-master-flavor
 ccf_cluster_worker_flavor: example-worker-flavor
 ccf_cluster_bastion_flavor: example-bastion-flavor
-ccf_cluster_kubeconfig_path: /secure/path/kubeconfig
+ccf_cluster_kubeconfig_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"

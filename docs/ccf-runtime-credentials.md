@@ -2,7 +2,8 @@
 
 The independent collector reads selected CCF, Grafana and Tekton credentials
 without changing Kubernetes or printing credential values. Copy
-`config/ccf-runtime-credentials.example.yml` outside the repository and set
+`config/ccf-runtime-credentials.example.yml` into the git-ignored
+`.artifacts/coepse/` directory and set
 the exact control-plane origin, non-secret scope and environment, absolute
 kubeconfig, explicit context and expected `kube-system` namespace UID.
 Independently verify that the supplied context, UID and origin refer to the
@@ -11,7 +12,7 @@ service URLs explicitly; it does not invent or probe URLs.
 
 ```sh
 ansible-playbook -i localhost, playbooks/collect-ccf-runtime-credentials.yml \
-  -e @/secure/ccf-runtime-credentials.yml
+  -e @"$PWD/.artifacts/coepse/ccf-runtime-credentials.yml"
 ```
 
 By default all three services must be collected successfully; set

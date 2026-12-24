@@ -143,7 +143,7 @@ class CCFResourceHandoffTest(unittest.TestCase):
                 )
                 workflow = path / "workflow.yml"
                 workflow.write_text(
-                    f"- import_playbook: {ROOT}/playbooks/ccf-resource-creation.yml\n"
+                    f"- import_playbook: {ROOT}/playbooks/configure-ccf-credentials-and-profiles.yml\n"
                     "- hosts: localhost\n  gather_facts: false\n  tasks:\n"
                     "    - ansible.builtin.assert:\n        that:\n"
                     "          - ccf_dns_credential_id | int == 20\n"
@@ -171,7 +171,7 @@ class CCFResourceHandoffTest(unittest.TestCase):
                 env["AWS_SECRET_ACCESS_KEY"] = "unused-aws-secret"
                 lookup = subprocess.run(
                     ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                     str(ROOT / "playbooks/ccf-dns-credential.yml"), "-e", json.dumps({
+                     str(ROOT / "playbooks/manage-ccf-dns-credential.yml"), "-e", json.dumps({
                          "ccf_dns_credential_action": "lookup", "ccf_dns_credential_name": "example-dns",
                          "ccf_dns_credential_domain": "app.example.test", "ccf_dns_zone_type": "private",
                          "ccf_dns_use_lets_encrypt": True, "ccf_dns_hosted_zone_id": "ZEXAMPLE",
@@ -190,7 +190,7 @@ class CCFResourceHandoffTest(unittest.TestCase):
                                                              "awsRoleArn": "arn:aws:iam::123456789012:role/dns"}}
                 identity = subprocess.run(
                     ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                     str(ROOT / "playbooks/ccf-dns-credential.yml"), "-e", json.dumps(identity_vars)],
+                     str(ROOT / "playbooks/manage-ccf-dns-credential.yml"), "-e", json.dumps(identity_vars)],
                     cwd=ROOT, env=env, text=True, capture_output=True,
                 )
                 self.assertEqual(identity.returncode, 0, identity.stdout + identity.stderr)
@@ -205,7 +205,7 @@ class CCFResourceHandoffTest(unittest.TestCase):
                             "ccf_cloud_gcp_service_account_file": str(service_account),
                             "ccf_cloud_aws_region": "ignored", "ccf_cloud_vpc_id": "ignored"}
                 gcp_command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                               str(ROOT / "playbooks/ccf-cloud-credential.yml"), "-e", json.dumps(gcp_vars)]
+                               str(ROOT / "playbooks/configure-ccf-cloud-credential.yml"), "-e", json.dumps(gcp_vars)]
                 gcp_created = subprocess.run(gcp_command, cwd=ROOT, env=env, text=True, capture_output=True)
                 self.assertEqual(gcp_created.returncode, 0, gcp_created.stdout + gcp_created.stderr)
                 self.assertEqual(json.loads(state["gcp_form"]["config"]), json.loads(service_account.read_text()))
@@ -241,7 +241,7 @@ class CCFResourceHandoffTest(unittest.TestCase):
                                "ccf_cloud_ip_mode": "Ipv4", "ccf_cloud_az_count": 1,
                                "ccf_cloud_subnets": [{"awsSubnetId": "subnet-1", "subnetType": "Private"}]}
                 command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                           str(ROOT / "playbooks/ccf-cloud-credential.yml"), "-e"]
+                           str(ROOT / "playbooks/configure-ccf-cloud-credential.yml"), "-e"]
                 created = subprocess.run(command + [json.dumps(create_vars)], cwd=ROOT, env=env,
                                          text=True, capture_output=True)
                 self.assertEqual(created.returncode, 0, created.stdout + created.stderr)

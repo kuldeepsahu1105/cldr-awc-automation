@@ -106,7 +106,7 @@ class RepositoryWorkflowTest(unittest.TestCase):
                 def run(*args):
                     return subprocess.run(args, cwd=ROOT, env=env, text=True, capture_output=True)
 
-                created = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/ccf-repository.yml")
+                created = run("ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-ccf-repository.yml")
                 self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
                 self.assertEqual(state["writes"], [{
                     "organizationId": 7, "name": "awc-charts", "url": "oci://registry.example/charts",

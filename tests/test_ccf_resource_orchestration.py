@@ -17,9 +17,9 @@ class CCFResourceOrchestrationTest(unittest.TestCase):
             library = path / "library"
             library.mkdir()
             calls = path / "calls"
-            source = (ROOT / "playbooks/ccf-resource-creation.yml").read_text()
+            source = (ROOT / "playbooks/configure-ccf-credentials-and-profiles.yml").read_text()
             source = source.replace("cldr.automation.ccf_robot_store:", "mock_robot_store:")
-            (playbooks / "ccf-resource-creation.yml").write_text(source)
+            (playbooks / "configure-ccf-credentials-and-profiles.yml").write_text(source)
             (library / "mock_robot_store.py").write_text('''#!/usr/bin/python3
 import json
 print(json.dumps({"changed": False, "exists": True, "pending": False, "target_verified": True, "credentials": {
@@ -56,17 +56,17 @@ print(json.dumps({"changed": False, "exists": True, "pending": False, "target_ve
       no_log: true
 '''
             for filename, label, extra in [
-                ("ccf-cloud-credential.yml", "cloud", admin),
-                ("ccf-robot-user.yml", "robot", robot),
-                ("ccf-access-profile.yml", "access", post),
-                ("ccf-standalone-profile.yml", "standalone", post),
-                ("ccf-dns-credential.yml", "dns", post),
-                ("ccf-certificate-profile.yml", "certificate", post),
+                ("configure-ccf-cloud-credential.yml", "cloud", admin),
+                ("configure-ccf-robot-user.yml", "robot", robot),
+                ("configure-ccf-access-profile.yml", "access", post),
+                ("configure-ccf-standalone-profile.yml", "standalone", post),
+                ("manage-ccf-dns-credential.yml", "dns", post),
+                ("configure-ccf-certificate-profile.yml", "certificate", post),
             ]:
                 (playbooks / filename).write_text(common.format(calls=calls, label=label, extra=extra))
             env = dict(os.environ, ANSIBLE_LIBRARY=str(library), ANSIBLE_LOCAL_TEMP=str(path / "ansible-tmp"))
             command = ["ansible-playbook", "-i", "localhost,", "-c", "local",
-                       str(playbooks / "ccf-resource-creation.yml")]
+                       str(playbooks / "configure-ccf-credentials-and-profiles.yml")]
             variables = ["ccf_resources_manage_" + name + "=true" for name in
                          ("cloud", "robot", "access", "standalone", "dns", "certificate")]
             for variable in variables:

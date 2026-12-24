@@ -168,7 +168,7 @@ m.exit_json(changed=False)
                            PATH=f'{executable_dir}:{os.environ["PATH"]}',
                            ANSIBLE_COLLECTIONS_PATH=f'{path}:{ROOT / "collections"}', NO_PROXY='localhost,console.localhost')
 
-                source = ROOT / 'playbooks/awc-install-catalog.yml'
+                source = ROOT / 'playbooks/install-awc-app-with-ccf-catalog.yml'
                 def run():
                     return subprocess.run(['ansible-playbook', '-i', 'inventory/hosts.yml',
                                            str(source), '-e', '@' + str(config)],

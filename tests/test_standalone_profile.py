@@ -93,13 +93,13 @@ class StandaloneProfileTest(unittest.TestCase):
 
                 def run(direct=False, navigator=None):
                     if navigator:
-                        args = [navigator, "run", "playbooks/ccf-standalone-profile.yml",
+                        args = [navigator, "run", "playbooks/configure-ccf-standalone-profile.yml",
                                 "-i", "inventory/hosts.yml", "--mode", "stdout",
                                 "--execution-environment", "false",
                                 "--playbook-artifact-enable", "false"]
                     else:
                         args = (["ansible-playbook", "-i", "inventory/hosts.yml",
-                                 "playbooks/ccf-standalone-profile.yml"]
+                                 "playbooks/configure-ccf-standalone-profile.yml"]
                                 if direct else ["bash", "ccf", "standalone-profile"])
                     return subprocess.run(args, cwd=ROOT, env=env, text=True, capture_output=True)
 

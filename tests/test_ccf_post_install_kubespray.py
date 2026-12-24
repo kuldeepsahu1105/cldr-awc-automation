@@ -66,7 +66,7 @@ class KubesprayPostInstallTest(unittest.TestCase):
 
                 def run(**variables):
                     return subprocess.run(
-                        ["ansible-playbook", "-i", "localhost,", "playbooks/ccf-post-install-kubespray.yml",
+                        ["ansible-playbook", "-i", "localhost,", "playbooks/configure-ccf-kubernetes-version.yml",
                          "-e", json.dumps(variables)],
                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=90)
 

@@ -1,8 +1,8 @@
 ---
-# Pass a private copy with: ansible-playbook playbooks/awc-install-helm.yml -e @private.yml
+# Pass a private copy with: ansible-playbook playbooks/install-awc-app-with-helm.yml -e @private.yml
 # Store credentials in Ansible Vault or another protected secret source.
 awc_install_mode: public # public or nightly
-ccf_awc_kubeconfig_path: /path/to/kubeconfig
+ccf_awc_kubeconfig_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"
 ccf_awc_project_id: 123
 awc_taikun_api_host: https://ccf.example.com
 awc_taikun_account_name: example
@@ -38,7 +38,7 @@ awc_marketplace_registry: container.repository.cloudera.com/awc/cloudera/marketp
 # knoxTrustedIssuer so AWC can authenticate workloads in deployed clusters.
 # Development marketplace: docker-dev.repository.cloudera.com/cloudera/awc/marketplace/v2/int/
 # Internal marketplace: docker-private.infra.cloudera.com/cloudera/awc-marketplace/v2/dev
-# awc_ccf_ca_file: /path/to/ccf-ca.pem
-# awc_registry_ca_file: /path/to/registry-ca.pem
-# awc_release_ca_file: /path/to/release-ca.pem
-# awc_console_ca_file: /path/to/console-ca.pem
+# awc_ccf_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/ccf-ca.pem"
+# awc_registry_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/registry-ca.pem"
+# awc_release_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/release-ca.pem"
+# awc_console_ca_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/console-ca.pem"

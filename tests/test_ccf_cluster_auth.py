@@ -184,7 +184,7 @@ class ClusterAuthenticationWorkflowTest(unittest.TestCase):
 
                 def run():
                     return subprocess.run(
-                        ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/ccf-project.yml",
+                        ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-ccf-project.yml",
                          "-e", '{"ccf_project_action":"list"}'],
                         cwd=ROOT, env=env, text=True, capture_output=True,
                     )

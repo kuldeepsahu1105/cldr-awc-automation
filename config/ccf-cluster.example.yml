@@ -2,12 +2,12 @@
 # Configure common CCF credentials, PREFIX and project in awc.env.
 # Flavor names are provider-specific. For the AWS reference AWC project
 # sizing, see config/aws-awc-sizing.example.yml; review costs before use.
-# Run: ansible-playbook playbooks/ccf-provision-cluster.yml -e @config/ccf-cluster.example.yml
+# Run: ansible-playbook playbooks/deploy-ccf-cluster.yml -e @config/ccf-cluster.example.yml
 ccf_cluster_master_flavor: replace-with-master-flavor
 ccf_cluster_worker_flavor: replace-with-worker-flavor
 ccf_cluster_bastion_flavor: replace-with-bastion-flavor
 # The parent directory must already exist and be writable.
-ccf_cluster_kubeconfig_path: /absolute/path/to/existing-directory/ccf-kubeconfig.yaml
+ccf_cluster_kubeconfig_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/kubeconfigs/awc.yaml"
 
 ccf_cluster_master_count: 1
 ccf_cluster_worker_count: 3

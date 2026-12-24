@@ -45,7 +45,7 @@ class PostInstallWorkflowTest(unittest.TestCase):
 
             def run():
                 return subprocess.run(
-                    ["ansible-playbook", "-i", "localhost,", "playbooks/ccf-post-install.yml",
+                    ["ansible-playbook", "-i", "localhost,", "playbooks/verify-ccf-post-install.yml",
                      "-e", json.dumps(variables)],
                     cwd=ROOT, env=env, text=True, capture_output=True, timeout=90)
 

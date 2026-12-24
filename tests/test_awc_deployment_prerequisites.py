@@ -20,6 +20,21 @@ class QuietThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 
 class AwcDeploymentPrerequisitesTest(unittest.TestCase):
+    def test_collection_requires_existing_hub_before_deployment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                ["ansible-playbook", "-i", "localhost,", "-c", "local",
+                 str(ROOT / "playbooks/manage-awc-data-service-deployment.yml"),
+                 "-e", json.dumps({
+                     "awc_collect_workload_kubeconfigs": True,
+                     "awc_workload_identity_kubeconfig_path": str(Path(directory) / "missing.yaml"),
+                 })],
+                cwd=ROOT, text=True, capture_output=True, timeout=30,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Supply an existing regular AWC hub kubeconfig", result.stdout)
+            self.assertNotIn("Register or resume AWC platform storage", result.stdout)
+
     def test_opt_in_vault_waits_for_other_preflights(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -166,7 +181,7 @@ class AwcDeploymentPrerequisitesTest(unittest.TestCase):
                 variables_path.write_text(json.dumps(variables))
                 variables_path.chmod(0o600)
                 result = subprocess.run(
-                    ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/awc-data-service.yml",
+                    ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-awc-data-service-deployment.yml",
                      "--start-at-task", start,
                      "-e", "@" + str(variables_path), *extra],
                     cwd=ROOT, env=env, text=True, capture_output=True, timeout=60,
@@ -527,7 +542,7 @@ class AwcDeploymentPrerequisitesTest(unittest.TestCase):
             env["ANSIBLE_LOCAL_TEMP"] = str(path / "ansible-tmp")
             try:
                 result = subprocess.run(
-                    ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/awc-data-service.yml",
+                    ["ansible-playbook", "-i", "inventory/hosts.yml", "playbooks/manage-awc-data-service-deployment.yml",
                      "--start-at-task", "Verify existing Vault and identity prerequisites without writes",
                      "-e", "@" + str(variables)],
                     cwd=ROOT, env=env, text=True, capture_output=True, timeout=30,

@@ -7,8 +7,8 @@
 # RPC services may listen on all interfaces; restrict them where necessary.
 # Bootstrap passwords and LDAP domain are initialized in persistent data.
 # Changing these values does not rotate existing credentials or migrate data.
-# Run: ansible-playbook -i inventory/hosts.yml playbooks/shared-identity.yml -e @config/shared-services.yml
-# Run: ansible-playbook -i inventory/hosts.yml playbooks/shared-nfs.yml -e @config/shared-services.yml
+# Run: ansible-playbook -i inventory/hosts.yml playbooks/configure-shared-identity.yml -e @config/shared-services.yml
+# Run: ansible-playbook -i inventory/hosts.yml playbooks/configure-shared-nfs.yml -e @config/shared-services.yml
 
 # To provision VMs first, configure CCF authentication, cloud credential and
 # SSH profiles in the environment file, then run:
@@ -22,23 +22,23 @@
 # needed, or set shared_manage_docker: false when Docker is already installed.
 # SSH must be reachable using the selected key.
 # DNS, firewall and routing remain the operator's responsibility.
-# shared_project_name: team-shared
+# shared_project_name: coepse-shared
 # shared_project_dedicated: true
 # shared_project_deployments_serialized: true
 # shared_ssh_user: ubuntu
-# shared_ssh_private_key_file: /path/to/private-key
+# shared_ssh_private_key_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/private-key"
 # Inventory is saved under ~/.local/share/cldr-awc-automation/inventory by
 # default, scoped to the CCF origin, organization and project. An explicit
 # absolute path may be used; an existing path is reused only for the same
 # verified target. Legacy or unbound inventory files are never overwritten.
-# shared_inventory_path: /path/to/shared-services-inventory.yml
+# shared_inventory_path: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/shared-services-inventory.yml"
 # shared_vm_quota: {cpu: 8, ram_gib: 32, volume_gib: 100}
 # shared_security_groups:
 #   - {name: ssh-access, protocol: TCP, port_min: 22, port_max: 22, remote_ip_prefix: 10.0.0.0/24}
 # Existing and requested security-group ingress must not be open to the world
 # (0.0.0.0/0 or ::/0); restrict any existing open rules before provisioning.
 # shared_vms:
-#   - name: team-shared-identity
+#   - name: coepse-shared-identity
 #     flavor_name: medium
 #     expected_flavor_id: medium
 #     image: image-id
@@ -62,8 +62,8 @@
 
 shared_ldap_enabled: true
 shared_keycloak_enabled: true
-shared_identity_cert_file: /path/to/certificate-chain.pem
-shared_identity_key_file: /path/to/private-key.pem
+shared_identity_cert_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/certificate-chain.pem"
+shared_identity_key_file: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/private-key.pem"
 # The certificate must cover both names. Trust its CA on the controller, or
 # set shared_identity_ca_path to the CA bundle on the controller.
 # HTTPS, LDAP and NFS listeners default to loopback. Set appropriate bind

@@ -4,10 +4,11 @@ manifest_origin: https://ccf.example.com
 manifest_scope: organization:12
 manifest_environment: project:34
 manifest_files:
-  ssh_private_key: /home/example/.local/share/cldr-awc-automation/ssh/id_ed25519
-  shared_inventory: /home/example/.local/share/cldr-awc-automation/inventory/shared.yml
+  ssh_private_key: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/ssh/id_ed25519"
+  shared_inventory: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/shared-services-inventory.yml"
 manifest_credential_files:
-  robot_credentials: /home/example/.local/share/cldr-awc-automation/credentials/robot.json
+  # Replace with the exact existing robot credential file under secrets/ccf-robots.
+  robot_credentials: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/secrets/ccf-robots/robot.json"
 manifest_urls:
   awc_console: https://console.example.com
   keycloak: https://keycloak.example.com

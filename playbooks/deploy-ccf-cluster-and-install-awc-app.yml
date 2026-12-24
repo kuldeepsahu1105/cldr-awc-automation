@@ -41,8 +41,8 @@
         fail_msg: Cloud credential creation requires the domain-admin bootstrap stage.
 
 - name: Bootstrap robot credentials with domain-admin access
-  ansible.builtin.import_playbook: awc-bootstrap.yml
+  ansible.builtin.import_playbook: bootstrap-awc-ccf-credentials.yml
   when: awc_bootstrap_required
 
 - name: Provision AWC resources
-  ansible.builtin.import_playbook: awc-provision-resources.yml
+  ansible.builtin.import_playbook: configure-awc-profiles-and-deploy-awc.yml

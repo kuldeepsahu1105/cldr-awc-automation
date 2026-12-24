@@ -124,7 +124,7 @@ class CatalogWorkflowTest(unittest.TestCase):
                 del env["CCF_CATALOG_NAME"]
 
                 created = run("ansible-playbook", "-i", "inventory/hosts.yml",
-                              "playbooks/ccf-catalog.yml")
+                              "playbooks/manage-ccf-catalog.yml")
                 self.assertEqual(created.returncode, 0, created.stdout + created.stderr)
                 self.assertEqual(state["writes"], [
                     ("create", {"name": "team-catalog", "description": None, "organizationId": 7})

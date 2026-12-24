@@ -10,7 +10,8 @@ CCF API rather than assuming a particular infrastructure provider.
 > [!IMPORTANT]
 > CCF workflows require an **existing CCF**. The data-service workflow requires
 > an existing AWC. Helm installation and SSH-based shared services have not been
-> validated in a live environment; complete end-to-end provisioning is not implemented.
+> validated in a live environment. The existing-CCF-to-AWC path is implemented,
+> but complete infrastructure-to-data-service provisioning is not.
 > `docker-private.infra.cloudera.com` is reachable through the Cloudera VPN.
 > Its environments use a resolver-based VPC without NAT or an internet gateway
 > and are consequently not internet-accessible by default. This is deployment
@@ -93,28 +94,36 @@ multiple organizations. Keep this file private.
 
 ### 3. Choose a workflow
 
-Run from the repository root:
+For the single-file existing-CCF-to-AWC flow, start with
+[`config/install.example.yml`](../config/install.example.yml) or
+[`config/install.env.example`](../config/install.env.example). Run
+`make install AWC_ENV_FILE="$PWD/.artifacts/coepse/install.yml"`, or use
+`./awc deploy-ccf-cluster --config "$PWD/.artifacts/coepse/install.yml"` followed by
+`./awc install-awc-app --config "$PWD/.artifacts/coepse/install.yml"`. See the
+[single-file command reference](command-reference.md#single-file-installation-and-data-services)
+for prerequisites, data-service deployment and workload kubeconfig collection.
+Run other commands from the repository root:
 
 | What you want to do | Command | Result |
 |---|---|---|
-| List projects | `./ccf projects` | Reads CCF projects |
-| Find your CCF organization | `./ccf context` | Reads domain and organization |
-| Configure an SSH access profile | `./ccf access-profile` | Creates or updates the profile's SSH user |
-| Configure a standalone VM profile | `./ccf standalone-profile` | Creates or reuses a profile, not a VM |
-| Create or update a catalog | `./ccf catalog` | Creates or updates catalog metadata |
-| List catalogs | `./ccf catalogs` | Reads catalogs in the selected organization |
-| Import or reuse a repository | `./ccf repository` | Makes an OCI or Helm repository available in CCF |
-| List repositories | `./ccf repositories` | Reads repositories available to the selected organization |
-| Configure a catalog application | `./ccf catalog-app` | Adds a chart to a catalog or updates its version |
-| List catalog applications | `./ccf catalog-apps` | Reads applications in the selected catalog |
-| Install a project application | `./ccf project-app` | Requests installation of an existing catalog application |
-| List project applications | `./ccf project-apps` | Reads applications in the selected project |
-| Create or reuse a robot | `./ccf robot` | Saves robot credentials on the controller |
-| Create or update a project | `./ccf ensure-project` | Creates or reuses a project |
-| Install AWC with Helm | `ansible-playbook playbooks/awc-install-helm.yml -e @private.yml` | Installs AWC on an existing Kubernetes cluster |
-| Configure identity or NFS | `ansible-playbook -i inventory/hosts.yml playbooks/shared-identity.yml -e @private.yml` | Configures identity services on existing SSH hosts |
-| Deploy a data service | `./awc deploy` | Deploys a service on an existing AWC |
-| List data services | `./awc services` | Reads deployments from an existing AWC |
+| List projects | `./ccf list-projects` | Reads CCF projects |
+| Find your CCF organization | `./ccf show-context` | Reads domain and organization |
+| Configure an SSH access profile | `./ccf configure-access-profile` | Creates or updates the profile's SSH user |
+| Configure a standalone VM profile | `./ccf configure-standalone-profile` | Creates or reuses a profile, not a VM |
+| Create or update a catalog | `./ccf configure-catalog` | Creates or updates catalog metadata |
+| List catalogs | `./ccf list-catalogs` | Reads catalogs in the selected organization |
+| Import or reuse a repository | `./ccf configure-repository` | Makes an OCI or Helm repository available in CCF |
+| List repositories | `./ccf list-repositories` | Reads repositories available to the selected organization |
+| Configure a catalog application | `./ccf configure-catalog-app` | Adds a chart to a catalog or updates its version |
+| List catalog applications | `./ccf list-catalog-apps` | Reads applications in the selected catalog |
+| Install a project application | `./ccf install-project-app` | Requests installation of an existing catalog application |
+| List project applications | `./ccf list-project-apps` | Reads applications in the selected project |
+| Create or reuse a robot | `./ccf configure-robot-user` | Saves robot credentials on the controller |
+| Create or update a project | `./ccf configure-project` | Creates or reuses a project |
+| Install AWC with Helm | `ansible-playbook playbooks/install-awc-app-with-helm.yml -e @private.yml` | Installs AWC on an existing Kubernetes cluster |
+| Configure identity or NFS | `ansible-playbook -i inventory/hosts.yml playbooks/configure-shared-identity.yml -e @private.yml` | Configures identity services on existing SSH hosts |
+| Deploy a data service | `./awc deploy-data-service-with-vars` | Deploys a service on an existing AWC |
+| List data services | `./awc list-data-services` | Reads deployments from an existing AWC |
 
 Use `./ccf` for the interactive menu. Each command also has a directly runnable
 playbook; see [CCF workflows](#ccf-workflows) for inputs and examples. Project
@@ -169,9 +178,9 @@ contacting the API. API permissions and existing resources are checked separatel
 ### Discover domain and organization
 
 ```sh
-./ccf context
+./ccf show-context
 # Equivalent direct Ansible invocation:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-context.yml
+ansible-playbook -i inventory/hosts.yml playbooks/show-ccf-context.yml
 ```
 
 The playbook selects the authenticated domain and one organization. It stops
@@ -183,9 +192,9 @@ Set `PREFIX` (or `CCF_ACCESS_PROFILE_NAME`), then run:
 
 ```sh
 # Set EXTERNAL_CIDRS in awc.env as shown in config/awc.env.example.
-./ccf access-profile
+./ccf configure-access-profile
 # Equivalent direct Ansible invocation:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-access-profile.yml
+ansible-playbook -i inventory/hosts.yml playbooks/configure-ccf-access-profile.yml
 ```
 
 The default profile is `<PREFIX>-awc-node-ssh` and the default user is
@@ -199,7 +208,7 @@ To add restricted CCF access-profile allowed hosts, pass explicit source
 networks as an Ansible variable:
 
 ```sh
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-access-profile.yml \
+ansible-playbook -i inventory/hosts.yml playbooks/configure-ccf-access-profile.yml \
   -e '{"ccf_access_allowed_hosts":[{"cidr":"192.0.2.0/24","description":"Office network"}]}'
 ```
 
@@ -235,9 +244,9 @@ an incomplete or mismatched pair is rejected rather than replaced.
 Configure CCF **email and password** and run:
 
 ```sh
-./ccf robot
+./ccf configure-robot-user
 # Equivalent direct Ansible invocation:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-robot-user.yml
+ansible-playbook -i inventory/hosts.yml playbooks/configure-ccf-robot-user.yml
 ```
 
 The default name is `<PREFIX>-awc-robot`, or a domain-derived name if
@@ -269,9 +278,9 @@ is not supported.
 Set `PREFIX` (or `CCF_STANDALONE_PROFILE_NAME`), then run:
 
 ```sh
-./ccf standalone-profile
+./ccf configure-standalone-profile
 # Equivalent direct Ansible invocation:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-standalone-profile.yml
+ansible-playbook -i inventory/hosts.yml playbooks/configure-ccf-standalone-profile.yml
 ```
 
 The default name is `<PREFIX>-shared-vm`, or `awc-<PREFIX>-vm` when the prefix
@@ -297,11 +306,11 @@ set `CCF_CLOUD_CREDENTIAL_NAME` to the exact name reported by CCF. Create the
 access profile first, then run:
 
 ```sh
-./ccf ensure-project
+./ccf configure-project
 # Equivalent direct Ansible invocation:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-project.yml
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-project.yml
 # List projects with the same playbook:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-project.yml -e ccf_project_action=list
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-project.yml -e ccf_project_action=list
 ```
 
 The project name defaults to `<PREFIX>-awc` (or `awc-<PREFIX>` for a
@@ -320,11 +329,11 @@ Set `PREFIX` or `CCF_CATALOG_NAME`. Optionally set
 `CCF_CATALOG_DESCRIPTION` to a description of 3–1000 characters.
 
 ```sh
-./ccf catalog
-./ccf catalogs
+./ccf configure-catalog
+./ccf list-catalogs
 # Run the same playbook directly:
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-catalog.yml
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-catalog.yml -e ccf_catalog_action=list
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-catalog.yml
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-catalog.yml -e ccf_catalog_action=list
 ```
 
 The default catalog name is `<PREFIX>-catalog`, or
@@ -338,10 +347,10 @@ Set `CCF_REPOSITORY_NAME` and `CCF_REPOSITORY_URL`. For a private registry,
 also set `CCF_REPOSITORY_USERNAME` and `CCF_REPOSITORY_PASSWORD`.
 
 ```sh
-./ccf repository
-./ccf repositories
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-repository.yml
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-repository.yml -e ccf_repository_action=list
+./ccf configure-repository
+./ccf list-repositories
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-repository.yml
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-repository.yml -e ccf_repository_action=list
 ```
 
 An existing repository bound to the selected organization is reused by URL.
@@ -356,10 +365,10 @@ Create the catalog and import the repository first. Set `PREFIX` or
 `CCF_CATALOG_APP_NAME` defaults to `anywhere-cloud`.
 
 ```sh
-./ccf catalog-app
-./ccf catalog-apps
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-catalog-app.yml
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-catalog-app.yml -e ccf_catalog_app_action=list
+./ccf configure-catalog-app
+./ccf list-catalog-apps
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-catalog-application.yml
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-catalog-application.yml -e ccf_catalog_app_action=list
 ```
 
 Set `CCF_CATALOG_APP_VERSION` to select or update the chart version. When it
@@ -370,16 +379,16 @@ deployment. Check mode is not supported.
 ### Install a catalog application in a project
 
 Set `CCF_PROJECT_ID` and `CCF_CATALOG_APP_ID` using the IDs shown by
-`./ccf projects` and `./ccf catalog-apps`. Set `CCF_APP_NAME` and
+`./ccf list-projects` and `./ccf list-catalog-apps`. Set `CCF_APP_NAME` and
 `CCF_APP_NAMESPACE` as needed; the defaults are `anywhere-cloud` and `awc-core`.
 Optionally set `CCF_APP_VALUES_FILE` to an absolute path to a private Helm
 values YAML file and `CCF_APP_AUTO_SYNC` to `true` or `false`.
 
 ```sh
-./ccf project-app
-./ccf project-apps
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-project-app.yml
-ansible-playbook -i inventory/hosts.yml playbooks/ccf-project-app.yml -e ccf_project_app_action=list
+./ccf install-project-app
+./ccf list-project-apps
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-project-application.yml
+ansible-playbook -i inventory/hosts.yml playbooks/manage-ccf-project-application.yml -e ccf_project_app_action=list
 ```
 
 Reuse does not verify existing Helm values, network exposure, or application
@@ -395,7 +404,7 @@ or another protected secret source. Set `awc_install_mode` to `public` or
 `cloudera.infra.builddb` lookup.
 
 ```sh
-ansible-playbook playbooks/awc-install-helm.yml -e @private.yml
+ansible-playbook playbooks/install-awc-app-with-helm.yml -e @private.yml
 ```
 
 The controller needs Helm, `kubernetes.core`, its Python Kubernetes dependencies,
@@ -410,7 +419,7 @@ The registry endpoints are `docker-dev.repository.cloudera.com` and
 reachability does not authorize public access to the deployed environment.
 `public` and `nightly` select chart release modes, not network exposure.
 
-`playbooks/awc-provision.yml` is the AWC orchestration entry point. It is
+`playbooks/deploy-ccf-cluster-and-install-awc-app.yml` is the AWC orchestration entry point. It is
 designed to reconcile the CCF access profile and project, then use either the
 catalog or Helm installation workflow.
 
@@ -424,8 +433,8 @@ the intended networks. Identity hosts require Docker Engine; install
 with Ansible Vault.
 
 ```sh
-ansible-playbook -i inventory/hosts.yml playbooks/shared-identity.yml -e @private.yml
-ansible-playbook -i inventory/hosts.yml playbooks/shared-nfs.yml -e @private.yml
+ansible-playbook -i inventory/hosts.yml playbooks/configure-shared-identity.yml -e @private.yml
+ansible-playbook -i inventory/hosts.yml playbooks/configure-shared-nfs.yml -e @private.yml
 ```
 
 These playbooks configure existing hosts, not CCF VMs or firewall rules.
@@ -441,13 +450,13 @@ reuses a private, Console-scoped access key; see
 [credential storage](awc-credential-storage.md) for recovery and rotation.
 
 ```sh
-./awc services
+./awc list-data-services
 ```
 
 For v1 creation, `config/data-service.example.json` shows the request format.
 Set `AWC_DEPLOYMENT_FILE` to the protected request file and prepare the
 integration variables in `config/awc-data-service-integrations.example.yml`.
-Run `./awc deploy --vars private.yml` after preparing the required integrations.
+Run `./awc deploy-data-service-with-vars --vars private.yml` after preparing the required integrations.
 This workflow does not install AWC and has not been validated end to end.
 
 ## Command reference
@@ -455,19 +464,19 @@ This workflow does not install AWC and has not been validated end to end.
 | Command | Purpose |
 |---|---|
 | `./ccf` or `make menu` | Open the interactive CCF menu |
-| `./ccf projects` or `make projects` | List accessible projects |
-| `./ccf context` or `make context` | Discover the domain and organization |
-| `./ccf access-profile` | Create or reconcile the SSH access profile |
-| `./ccf standalone-profile` | Create or reuse a standalone VM profile |
-| `./ccf catalog` / `./ccf catalogs` | Create or update a catalog / list catalogs |
-| `./ccf repository` / `./ccf repositories` | Import or reuse a repository / list repositories |
-| `./ccf catalog-app` / `./ccf catalog-apps` | Configure or list catalog applications |
-| `./ccf project-app` / `./ccf project-apps` | Install or list project applications |
-| `./awc provision --method catalog\|helm --vars FILE` | AWC orchestration |
+| `./ccf list-projects` or `make projects` | List accessible projects |
+| `./ccf show-context` or `make context` | Discover the domain and organization |
+| `./ccf configure-access-profile` | Create or reconcile the SSH access profile |
+| `./ccf configure-standalone-profile` | Create or reuse a standalone VM profile |
+| `./ccf configure-catalog` / `./ccf list-catalogs` | Create or update a catalog / list catalogs |
+| `./ccf configure-repository` / `./ccf list-repositories` | Import or reuse a repository / list repositories |
+| `./ccf configure-catalog-app` / `./ccf list-catalog-apps` | Configure or list catalog applications |
+| `./ccf install-project-app` / `./ccf list-project-apps` | Install or list project applications |
+| `./awc install-with-vars --method catalog\|helm --vars FILE` | AWC orchestration |
 | `./awc install --vars FILE` | Helm installation |
-| `./awc deploy` / `./awc services` | Deploy or list AWC data services |
-| `./ccf robot` | Create or reuse a robot and local credentials |
-| `./ccf ensure-project` | Create or reuse a CCF project |
+| `./awc deploy-data-service-with-vars` / `./awc list-data-services` | Deploy or list AWC data services |
+| `./ccf configure-robot-user` | Create or reuse a robot and local credentials |
+| `./ccf configure-project` | Create or reuse a CCF project |
 | `./ccf --help` or `make help` | Show available wrapper commands |
 | `make test` | Run local automated tests |
 
@@ -475,7 +484,7 @@ Playbooks can also be run with Ansible Navigator in local execution mode:
 
 ```sh
 pip install ansible-navigator
-ansible-navigator run playbooks/ccf-standalone-profile.yml -i inventory/hosts.yml \
+ansible-navigator run playbooks/configure-ccf-standalone-profile.yml -i inventory/hosts.yml \
   --mode stdout --execution-environment false --playbook-artifact-enable false
 ```
 
@@ -500,7 +509,7 @@ Planned installation entry points are `install-ccf.sh`, `install-awc.sh` and
 and a container-based installer. These installation scripts and their
 end-to-end flows are not implemented yet.
 
-`playbooks/ccf-provision-cluster.yml` provisions a CCF cluster, and AWC
+`playbooks/deploy-ccf-cluster.yml` provisions a CCF cluster, and AWC
 orchestration can use catalog or Helm installation. These workflows have not
 been validated end to end against live services. Optional Route 53 prerequisites
 are independent of where the cluster runs.

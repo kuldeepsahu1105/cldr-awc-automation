@@ -106,7 +106,7 @@ else:
         result = subprocess.run(
             ["ansible-playbook", "-i", "inventory/hosts.yml",
              "-e", f"@{self.config}", "-e", "ccf_operation=apply",
-             "playbooks/ccf-installer.yml"],
+             "playbooks/run-ccf-installer.yml"],
             cwd=ROOT, env=self.env, text=True, capture_output=True,
         )
         self.assertNotEqual(result.returncode, 0)
@@ -438,7 +438,7 @@ with open(os.environ["RECORD"], "w") as f:
         env["CCF_AUTOMATION_ENV_FILE"] = str(env_file)
         context_command = [
             "ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-            str(ROOT / "playbooks/ccf-context.yml"),
+            str(ROOT / "playbooks/show-ccf-context.yml"),
         ]
         result = subprocess.run(context_command, cwd=ROOT, env=env, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
@@ -576,7 +576,7 @@ with open(os.environ["RECORD"], "w") as f:
         env.pop("CCF_AUTOMATION_ENV_FILE", None)
         env["AWC_ENV_FILE"] = str(env_file)
         command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                   str(ROOT / "playbooks/ccf-access-profile.yml")]
+                   str(ROOT / "playbooks/configure-ccf-access-profile.yml")]
 
         def run():
             return subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)
@@ -771,7 +771,7 @@ with open(os.environ["RECORD"], "w") as f:
         env["AWC_ENV_FILE"] = str(env_file)
         env["CCF_ROBOT_CREDENTIAL_DIR"] = str(path / "private credentials")
         command = ["ansible-playbook", "-i", str(ROOT / "inventory/hosts.yml"),
-                   str(ROOT / "playbooks/ccf-robot-user.yml")]
+                   str(ROOT / "playbooks/configure-ccf-robot-user.yml")]
 
         def run():
             return subprocess.run(command, cwd=ROOT, env=env, text=True, capture_output=True)

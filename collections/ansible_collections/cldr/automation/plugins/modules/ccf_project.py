@@ -27,9 +27,9 @@ options:
     description: HTTPS URL of the CCF API.
   action:
     type: str
-    choices: [ensure, list, delete]
+    choices: [ensure, inspect, list, delete]
     default: ensure
-    description: Reconcile, delete, or list accessible projects.
+    description: Reconcile, inspect, delete, or list accessible projects. Inspect never creates or updates a project.
   organization_id:
     type: int
     description: Organization containing the project; required for C(action=ensure) and C(action=delete).
@@ -155,7 +155,7 @@ def main():
     module = AnsibleModule(
         argument_spec={
             "api_url": {"type": "str", "required": True},
-            "action": {"type": "str", "choices": ["ensure", "list", "delete"], "default": "ensure"},
+            "action": {"type": "str", "choices": ["ensure", "inspect", "list", "delete"], "default": "ensure"},
             "organization_id": {"type": "int"},
             "name": {"type": "str"},
             "project_id": {"type": "int"},
@@ -177,6 +177,7 @@ def main():
             "ca_path": {"type": "path"},
         },
         required_if=[("action", "ensure", ["organization_id", "name"]),
+                     ("action", "inspect", ["organization_id", "name"]),
                      ("action", "delete", ["organization_id", "name", "project_id"])],
         required_together=[["access_key", "secret_key"]],
         mutually_exclusive=[["token", "access_key"], ["token", "secret_key"]],
@@ -190,7 +191,7 @@ def main():
     token, key, secret = (args[x] or "" for x in ("token", "access_key", "secret_key"))
     if not ((token and not key and not secret) or (key and secret and not token)):
         module.fail_json(msg="Provide one complete CCF authentication method.")
-    if args["action"] in ("ensure", "delete"):
+    if args["action"] in ("ensure", "inspect", "delete"):
         if (args["organization_id"] <= 0 or not args["name"]
                 or not 3 <= len(args["name"]) <= 30
                 or not re.fullmatch(r"[a-z](?!.*--)[a-z0-9-]*[a-z0-9]", args["name"])):
@@ -198,7 +199,7 @@ def main():
     if args["action"] == "delete":
         if args["project_id"] is None or not 1 <= args["project_id"] <= 2147483647:
             module.fail_json(msg="Provide a positive int32 project ID for deletion.")
-    if args["action"] == "ensure":
+    if args["action"] in ("ensure", "inspect"):
         if ((args["cloud_credential_name"] is None and args["cloud_credential_id"] is None)
                 or args["cloud_credential_name"] == ""):
             module.fail_json(msg="Provide a cloud credential name or ID.")
@@ -348,6 +349,8 @@ def main():
     matches = [item for item in inventory if item["organizationId"] == org and item["name"] == name]
     if len(matches) > 1:
         fail("Multiple projects have the requested name in the selected organization.")
+    if args["action"] == "inspect" and not matches:
+        fail("The requested project does not exist in the selected organization.")
     changed = False
     options = {
         "kubernetes_version": ("kubernetesVersion", "kubernetesVersion"),
@@ -422,6 +425,8 @@ def main():
         if type(current) is not bool:
             fail("CCF did not return a valid project monitoring state.")
         if current != args["monitoring"]:
+            if args["action"] == "inspect":
+                fail("Project monitoring does not match the requested setting.")
             write_attempted = True
             operation = "enable-monitoring" if args["monitoring"] else "disable-monitoring"
             request("POST", "/api/v1/project-deployment/" + operation, {"projectId": project["id"]})

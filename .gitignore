@@ -1,4 +1,5 @@
 .DS_Store
+.artifacts/
 .ansible/
 .venv/
 config/local.yml

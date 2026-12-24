@@ -1,6 +1,6 @@
 ---
 # These are controller-side paths. Do not put credentials in this file.
-ccf_config_dir: /absolute/path/to/private-ccf-config
+ccf_config_dir: "{{ lookup('env', 'PWD') }}/.artifacts/coepse/ccf"
 ccf_install_image: container.repository.cloudera.com/awc/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
 # Docker-dev: docker-dev.repository.cloudera.com/cloudera/ccf-install:REPLACE_WITH_VERIFIED_TAG
 # For docker-private.infra.cloudera.com, supply a verified full image path and tag.
