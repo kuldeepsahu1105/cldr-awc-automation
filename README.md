@@ -1,9 +1,52 @@
 # CCF and AWC automation
 
+**A practical guide to automating CCF, AWC and data-service workflows across cloud and on-premises infrastructure.**
+
 Ansible, Python, shell and optional Terraform workflows for CCF, AWC and data
 services. Start with an existing CCF, Kubernetes cluster, AWC or SSH-accessible
 hosts as appropriate. These workflows are under development and have not been
 validated end to end on a live environment.
+
+> [!WARNING]
+> Review the relevant inputs and safety boundaries, and test in an approved
+> environment before use.
+
+## Choose your path
+
+| | Install AWC on existing CCF | Operate an existing environment |
+|---|---|---|
+| **Best for** | Creating or reusing an AWC project and cluster, then installing AWC | Managing CCF resources, deploying data services or configuring shared services |
+| **How it runs** | One private input through CLI, TUI, browser GUI or Make | Selected CLI commands and Ansible playbooks |
+| **Start here** | [Install AWC →](#2-install-awc-on-an-existing-ccf) | [Other workflows →](#3-other-workflows) |
+
+> [!NOTE]
+> The AWC installation workflow requires an **existing CCF**. It does not
+> install CCF or provision CCC. CCF installer apply remains blocked until its
+> effective ingress can be verified; see the [installer limitations](docs/ccf-prerequisite-chain.md#optional-chain-limitation).
+
+## Automation interfaces
+
+- **CLI** (`./ccf --help` and `./awc --help`) for direct and scripted operations.
+- **TUI** (`./awc menu`) for guided CCF and AWC operations.
+- **Browser GUI** (`./awc ui`) for a local browser-based interface.
+- **Make** (`make help`) for repeatable installation stages.
+- **Ansible** for lower-level playbooks and workflows not exposed in the menus.
+
+## Your route to installation
+
+| Step | What to do | Where to go |
+|---|---|---|
+| **01 · Plan** | Confirm your existing CCF, provider, access, network and prerequisites. | [Before running anything](docs/command-reference.md#before-running-anything) |
+| **02 · Prepare** | Install controller dependencies and create one private input file. | [Prepare](#1-prepare) · [Install AWC](#2-install-awc-on-an-existing-ccf) |
+| **03 · Configure** | Select cloud credentials, flavors, DNS, certificates and installation settings. | [Single-file configuration](docs/command-reference.md#single-file-installation-and-data-services) |
+| **04 · Install** | Create or reuse the CCF project and cluster, then install AWC. | [Installation stages](#2-install-awc-on-an-existing-ccf) |
+| **05 · Extend** | Configure existing integrations and deploy a data service or Workspaces and Maui. | [AWC and data services](#awc-and-data-services) |
+| **06 · Operate** | Protect generated artifacts and inspect state before retrying uncertain changes. | [Private outputs and recovery](docs/command-reference.md#private-outputs-and-recovery) |
+
+> [!CAUTION]
+> Deployment, credential, integration and teardown operations can change
+> remote resources. Review targets, secrets, certificates and allowed networks;
+> do not retry an uncertain mutation without inspecting its target.
 
 ## 1. Prepare
 
