@@ -2,6 +2,8 @@
 
 **A practical guide to automating CCF, AWC and data-service workflows across cloud and on-premises infrastructure.**
 
+**Owner, author and maintainer:** [Kuldeep Sahu (@kuldeepsahu1105)](https://github.com/kuldeepsahu1105)
+
 Ansible, Python, shell and optional Terraform workflows for CCF, AWC and data
 services. Start with an existing CCF, Kubernetes cluster, AWC or SSH-accessible
 hosts as appropriate. These workflows are under development and have not been
@@ -10,6 +12,21 @@ validated end to end on a live environment.
 > [!WARNING]
 > Review the relevant inputs and safety boundaries, and test in an approved
 > environment before use.
+
+## Contents
+
+- [Choose your path](#choose-your-path)
+- [Automation interfaces](#automation-interfaces)
+- [Your route to installation](#your-route-to-installation)
+- [Prepare](#1-prepare)
+  - [Local operations interface](#local-operations-interface)
+- [Install AWC on an existing CCF](#2-install-awc-on-an-existing-ccf)
+- [Other workflows](#3-other-workflows)
+  - [CCF resources](#ccf-resources)
+  - [AWC and data services](#awc-and-data-services)
+  - [Shared services](#shared-services)
+- [Registries and networking](#registries-and-networking)
+- [More information](#more-information)
 
 ## Choose your path
 
